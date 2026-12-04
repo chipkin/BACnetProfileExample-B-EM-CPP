@@ -3,7 +3,7 @@
 A tutorial example showing how to implement the BACnet **B-EM (Elevator
 Monitor)** device profile, in C++, using the
 [CAS BACnet Stack](https://store.chipkin.com/services/stacks/bacnet-stack). It
-watches a lift car - a [Simulation](#what-is-simulation) of one, moving floor to
+watches a lift car - a [simulated](#what-is-simulated) one, moving floor to
 floor - and presents it over BACnet: **ReadProperty / ReadPropertyMultiple**,
 **SubscribeCOV** and **SubscribeCOVPropertyMultiple** (a monitor hears the car
 move), **intrinsic alarms** (an EventNotification when a passenger presses the
@@ -28,46 +28,226 @@ TimeSynchronization of any kind**, and WriteProperty only for Notification Class
 > Running the example prints all three - if what it prints disagrees with this
 > line, trust the program and check `CHANGELOG.md`.
 
-> **Status: Profile-functional.** ANSI/ASHRAE 135-2024 L.13.3: "A B-EM device
-> performs monitoring of an elevator control system." This one monitors a lift
-> car as it moves, reports a car fault and a passenger alarm to an operator
-> workstation, and the [Wire Tests](#wire-tests) prove it against a
-> Python-simulated workstation - each check shown to fail with its feature
-> removed.
+## What is the B-EM (Elevator Monitor) profile?
 
-This example is also the series' **canonical source** for two shared feature
-blocks later repos copy byte-for-byte: **F-COVM** (SubscribeCOVPropertyMultiple)
-and **F-ELEVATOR** (the Elevator Group / Lift / Escalator object family).
-[B-EC](https://github.com/chipkin/BACnetProfileExample-B-EC-CPP) (an Elevator
-*Controller*, not just a monitor) seeds from this repository and adds writes
-back for the lift's commandable pieces.
+**B-EM**, defined in Annex L.13.3 of ANSI/ASHRAE 135-2024: "A B-EM device
+performs monitoring of an elevator control system." It reports what an
+elevator installation - lifts, escalators, the group that coordinates them - is
+doing, with COV and alarms, and accepts no command. An
+[Elevator Controller (B-EC)](https://bacnetstack.com/documentation/profiles/b-ec/)
+is the profile that also accepts landing calls and writes.
+
+This example monitors a lift car as it moves, reports a car fault and a
+passenger alarm to an operator workstation, and the [Wire Tests](#wire-tests)
+prove it against a Python workstation - each check shown to fail with its
+feature removed.
+
+More: [the B-EM profile](https://bacnetstack.com/documentation/profiles/b-em/) on
+bacnetstack.com, and [all the profiles](https://bacnetstack.com/profiles/).
+
+## The device this example creates
+
+```
+Device 389015  "Chipkin Example B-EM"   (Vendor 389 - Chipkin Automation Systems)
+    ├── Analog Input  1            "Bronze"      read-only sensor (REAL, deg C); COV on 2 properties
+    ├── Binary Input  1            "Emerald"     read-only sensor (active/inactive)
+    ├── Multi-State Input 1        "Hot Pink"    read-only sensor (state 1..3)
+    ├── Network Port 1             "Vermilion"   the BACnet/IP port (required)
+    ├── Elevator Group 1           "Maroon"      groups Mauve
+    ├── Lift 1                     "Mauve"       the simulated car: position, direction, door; CHANGE_OF_STATE on Passenger_Alarm, FAULT_LISTED on Fault_Signals
+    ├── Escalator 1                "Mint"        not grouped (escalators aren't lifts)
+    ├── Positive Integer Value 1   "Turquoise"   Maroon's Machine_Room_ID target (added before Maroon)
+    └── Notification Class 1       "Crimson"     routes Mauve's alarm and fault events
+```
+
+Object names follow the series' colour convention (Device is always
+"Chipkin Example B-EM"). Every required property of every object, and who answers it, is in
+[docs/PICS.md](docs/PICS.md).
+
+## The scenario: an operator watches a lift car
+
+What a B-EM is for, in one sentence: **it lets a building's operator watch the
+elevators.** Here the client is an operator workstation - any BACnet client: a
+BMS front end, CAS BACnet Explorer, or the Python workstation in
+[`tests/`](tests/README.md). It never commands anything:
+
+1. It subscribes, with one **SubscribeCOVPropertyMultiple**, to Lift 1
+   "Mauve"'s `Car_Position`, `Car_Moving_Direction` and `Car_Door_Status`.
+2. A passenger presses 5 in the car. `Registered_Car_Call` lists 5. The car
+   locks its door (`Car_Door_Status` `SAFETY_LOCKED`), goes `UP`, and the
+   workstation hears `Car_Position` 2, 3, 4, 5 - one floor at a time, at the
+   car's speed. At 5 it stops: `STOPPED`, then the door `OPENING`, `OPENED`,
+   `CLOSING`, `CLOSED`, and the call leaves `Registered_Car_Call`. While the door
+   is open, `Landing_Door_Status` shows floor 5's landing door open
+   (cl. 12.59: "the status of a lift car door also reflects the status of the
+   corresponding landing door"). The car never moves with its door open.
+3. **When it fails - a door that fails to close.** Something blocks the
+   doorway: the closing door re-opens, again and again. After three tries the
+   car raises **`DOOR_CLOSING_FAULT`** in `Fault_Signals` (cl. 12.59.32: "A door
+   is failing to close") and stays where it is - its calls stay registered, not
+   served. The Lift's FAULT_LISTED fault algorithm (cl. 12.59: "For
+   reliability-evaluation, the FAULT_LISTED fault algorithm can be applied")
+   takes `Reliability` to `FAULTS_LISTED`, `Event_State` to `FAULT` and
+   `Status_Flags` FAULT, and the workstation receives a **to-fault
+   EventNotification** (event type CHANGE_OF_RELIABILITY, cl. 13.2.5.3). Clear
+   the doorway: the door closes, the fault clears with a to-normal
+   notification, and the car goes on.
+4. **The passenger alarm.** A passenger presses the alarm button: the Lift's
+   CHANGE_OF_STATE algorithm on `Passenger_Alarm` (cl. 12.59) sends a to-offnormal
+   **alarm**; GetEventInformation lists it; the operator acknowledges it with
+   AcknowledgeAlarm. Released, it returns to normal.
+5. Everything the workstation might try to change - `Car_Position`,
+   `Passenger_Alarm`, `Out_Of_Service`, any write at all - is refused
+   (write-access-denied), except one: Notification Class 1's `Recipient_List`,
+   which a commissioning tool may write to choose who hears the alarms. A
+   monitor presents, it does not accept modifications of the installation.
+
+Every step is printed on the console as it happens (`SIMULATION: car at floor
+3, up`, `Fault_Signals = { DOOR_CLOSING_FAULT }`, ...), and every one is a
+[Wire Test](#wire-tests).
+
+### What is simulated
+
+None of the simulation is BACnet code:
+
+- **The lift car** behind Lift 1 (`Mauve`), `simulation/ElevatorCar.cpp`. A
+  real B-EM reads its car from the elevator controller over that controller's
+  own bus; this example has no elevator, so a small model stands in. It serves
+  floors 1-8, moves one floor every 2 s, opens its door for 1 s, holds it 2 s,
+  closes it for 1 s, and runs its stops collectively (onward while there is a
+  stop ahead, then back). Simulated passengers keep it busy - after 3 s idle
+  someone presses the next floor of a fixed tour. Replace it with the interface
+  to your elevator controller (`main.cpp` section 5).
+- **The passenger alarm button** in the car, pressed (or released) with the `s`
+  key.
+
+The BACnet behaviour around them is real: the Lift's properties are read from
+the car, every change goes to the stack with `BACnetStack_UpdateValue` (which
+drives COV and both event algorithms), and the notifications go to
+Notification Class 1's recipients.
+
+The Wire Tests reach into the simulation through a **test-only control
+channel** (`simulation/SimulationControl.cpp`): a loopback-only UDP socket, off
+unless `BEM_SIMULATION_CONTROL_PORT` names a port. It presses buttons in the
+car (`call 5`, `alarm on`), blocks the doorway (`obstruct on`), stops the
+simulated passengers and speeds the car up for a test. A second test-only
+variable, `BEM_TEST_EVENT_RECIPIENT_PORT`, adds the test's workstation
+(127.0.0.1) to Notification Class 1 as a confirmed recipient from start-up
+(`Recipient_List` is also writable over BACnet; see
+`tests/recipient_list_test.py`). Neither is a command-line option, and neither
+changes anything a BACnet client can reach.
+
+### COV on several properties (DS-COVM-B)
+
+**Analog Input 1 "Bronze"** has both its `Present_Value` AND `Status_Flags`
+marked subscribable (`BACnetStack_SetPropertySubscribable`), on top of the
+device-wide `BACnetStack_SetCOVMultipleSettings` table-capacity call. A client's
+**one** SubscribeCOVPropertyMultiple request naming both properties of Bronze
+gets **one multi-property notification** whenever Bronze's value changes -
+nudge it with the up/down keys and watch. A plain SubscribeCOV on Bronze still
+works too (DS-COV-B): `SetPropertySubscribable` is not required for a standard
+object type's `Present_Value`, only for a second property or COVProperty on any
+property. Bronze's `COV_Increment` is 1.0 (deg C), so each 1.1 nudge notifies;
+clause 12.2 requires it on an Analog Input that supports COV reporting.
+
+Lift 1 "Mauve"'s `Car_Position`, `Car_Moving_Direction` and `Car_Door_Status`
+are subscribable the same way, so a monitoring client can follow the car with
+one SubscribeCOVPropertyMultiple (see [the scenario](#the-scenario-an-operator-watches-a-lift-car)).
+
+More: [DS-COVM-B](https://bacnetstack.com/documentation/bibbs/ds-covm-b/) and
+[COV, alarms and trends](https://bacnetstack.com/documentation/using-the-stack/cov-alarms-trends/)
+on bacnetstack.com.
+
+### The elevator objects
+
+**Elevator Group 1 "Maroon"** groups **Lift 1 "Mauve"** (`isGroupOfLifts =
+true`); **Escalator 1 "Mint"** is not a Lift, so it is added with the spec's
+"no reference" sentinel instead of belonging to Maroon. Adding Maroon also
+requires **Positive Integer Value 1 "Turquoise"**, the object Maroon's
+`Machine_Room_ID` names, to exist first: `BACnetStack_AddElevatorGroupObject`
+fails if it does not. The stack's own doc comment on that call says it creates
+the object when it is missing; it does not, so this example adds Turquoise
+explicitly, before Maroon.
+
+The stack stores only a handful of each elevator object's properties
+(`Object_Identifier`, `Group_ID`, `Installation_ID`, `Group_Members`, ...);
+everything else - including several properties this profile treats as
+required - comes from four callbacks this example registers, each paging
+through a list- or array-shaped property one element at a time. See
+[TUTORIAL.md](TUTORIAL.md#who-serves-what-lift-1-mauve) for the full
+served-by breakdown.
+
+A **fifth** elevator callback exists in the stack -
+`RegisterCallbackSetElevatorGroupLandingCallControl`, which would accept a
+client's landing-call *command* - and this example **deliberately does not
+register it**. Maroon also has **no `Landing_Call_Control` property at all**:
+135-2024 cl. 12.58.10 says of it "If it is present, it shall be writable", so a
+read-only monitor leaves it out (`supportLandingCallStatus` is `false`, and
+only the read-only `Landing_Calls` list is enabled). That is part of how this
+device guarantees it accepts no command of any kind.
+
+More: [object types](https://bacnetstack.com/documentation/objects/) and
+[property callbacks](https://bacnetstack.com/documentation/api-reference/property-callbacks/)
+on bacnetstack.com.
+
+### Alarms (AE-N-I-B, AE-ACK-B, AE-INFO-B)
+
+**Lift 1 "Mauve"** arms both algorithms 135-2024 cl. 12.59 names for a Lift,
+each reporting to **Notification Class 1 "Crimson"**'s recipients:
+
+- an intrinsic **CHANGE_OF_STATE** algorithm on `Passenger_Alarm` ("Lift
+  objects that support intrinsic reporting shall apply the CHANGE_OF_STATE
+  event algorithm on the Passenger_Alarm property. The pAlarmValues parameter
+  shall contain the value TRUE"): a to-offnormal ALARM, priority 100, ack
+  required;
+- the **FAULT_LISTED** fault algorithm on `Fault_Signals` ("For
+  reliability-evaluation, the FAULT_LISTED fault algorithm can be applied"):
+  any active lift fault takes `Reliability` to `FAULTS_LISTED` and the Lift to
+  `FAULT`, notified with event type CHANGE_OF_RELIABILITY, priority 50.
+
+`Passenger_Alarm` reflects a physical alarm button in the car - no API in this
+stack makes it writable, and this device accepts no write to the installation. In this
+example the button is the `s` key (or the test-only control channel), and
+`Fault_Signals` comes from the simulated car's own fault detection. Both call
+`BACnetStack_UpdateValue`, and the stack's algorithms decide whether to fire.
+Crimson's default recipient is the local subnet broadcast, unconfirmed; its
+`Recipient_List` is writable, so a commissioning tool can replace it;
+`Number_Of_APDU_Retries` is 3, so a confirmed notification to a recipient that
+missed it is sent again.
+
+More: [COV, alarms and trends](https://bacnetstack.com/documentation/using-the-stack/cov-alarms-trends/)
+and [DeviceCommunicationControl](https://bacnetstack.com/documentation/using-the-stack/device-communication-control/)
+on bacnetstack.com.
 
 ## What this example supports
 
-The example implements exactly the capabilities below - and nothing more,
-which is the point of a profile example.
+The example implements every BIBB the B-EM profile requires (the Annex L.13
+table), and nothing beyond it.
 
 ### BIBBs (BACnet Interoperability Building Blocks)
 
 | BIBB | Description | Supported |
 |------|-------------|:---------:|
-| DS-RP-B | Data Sharing - ReadProperty - B | ✅ |
-| DS-RPM-B | Data Sharing - ReadPropertyMultiple - B | ✅ |
-| DS-COV-B | Data Sharing - COV - B | ✅ |
-| DS-COVM-B | Data Sharing - COV-Property-Multiple - B | ✅ (canonical - F-COVM) |
-| AE-N-I-B | Alarm and Event - Notification Internal - B | ✅ (intrinsic ChangeOfState on the Lift's Passenger_Alarm) |
-| AE-ACK-B | Alarm and Event - ACK - B | ✅ |
-| AE-INFO-B | Alarm and Event - Information - B | ✅ |
-| DM-DCC-B | Device Management - Device Communication Control - B | ✅ |
-| DM-DDB-B | Device Management - Dynamic Device Binding - B | ✅ (answer only) |
-| DM-DOB-B | Device Management - Dynamic Object Binding - B | ✅ |
+| [DS-RP-B](https://bacnetstack.com/documentation/bibbs/ds-rp-b/) | Data Sharing - ReadProperty - B | ✅ |
+| [DS-RPM-B](https://bacnetstack.com/documentation/bibbs/ds-rpm-b/) | Data Sharing - ReadPropertyMultiple - B | ✅ |
+| [DS-COV-B](https://bacnetstack.com/documentation/bibbs/ds-cov-b/) | Data Sharing - COV - B | ✅ |
+| [DS-COVM-B](https://bacnetstack.com/documentation/bibbs/ds-covm-b/) | Data Sharing - COV-Property-Multiple - B | ✅ |
+| [AE-N-I-B](https://bacnetstack.com/documentation/bibbs/ae-n-i-b/) | Alarm and Event - Notification Internal - B | ✅ (intrinsic ChangeOfState on the Lift's Passenger_Alarm) |
+| [AE-ACK-B](https://bacnetstack.com/documentation/bibbs/ae-ack-b/) | Alarm and Event - ACK - B | ✅ |
+| [AE-INFO-B](https://bacnetstack.com/documentation/bibbs/ae-info-b/) | Alarm and Event - Information - B | ✅ |
+| [DM-DCC-B](https://bacnetstack.com/documentation/bibbs/dm-dcc-b/) | Device Management - Device Communication Control - B | ✅ |
+| [DM-DDB-B](https://bacnetstack.com/documentation/bibbs/dm-ddb-b/) | Device Management - Dynamic Device Binding - B | ✅ (answer only) |
+| [DM-DOB-B](https://bacnetstack.com/documentation/bibbs/dm-dob-b/) | Device Management - Dynamic Object Binding - B | ✅ |
 
 No WriteProperty, WritePropertyMultiple, Schedule, ReinitializeDevice or
 TimeSynchronization BIBB is in this profile, and **none is implemented** - a
 B-EM is deliberately read-only. The one exception is commissioning: WriteProperty
-is executed for Notification Class 1's `Recipient_List` alone (not the DS-WP-B
-BIBB). See [docs/PICS.md](docs/PICS.md) for the full
-statement, including which services are explicitly *not* enabled.
+is executed for Notification Class 1's `Recipient_List` alone. That is not the
+DS-WP-B BIBB, which would let a client write the device's data and which the
+B-EM profile does not require; but because the WriteProperty service is
+executed, the Device's `Protocol_Services_Supported` lists it. See
+[docs/PICS.md](docs/PICS.md) for the full statement, including which services
+are explicitly *not* enabled.
 
 ### Services (executed / B-side)
 
@@ -75,7 +255,7 @@ statement, including which services are explicitly *not* enabled.
 |---------|-------|
 | ReadProperty, ReadPropertyMultiple | Responds to property reads (DS-RP-B, DS-RPM-B). |
 | WriteProperty | Notification Class 1's `Recipient_List` only (commissioning the alarm recipients); any other write is refused. |
-| SubscribeCOV, SubscribeCOVPropertyMultiple | Plain COV plus multi-property COV (DS-COV-B, DS-COVM-B - see F-COVM below). |
+| SubscribeCOV, SubscribeCOVPropertyMultiple | Plain COV plus multi-property COV (DS-COV-B, DS-COVM-B - see [COV on several properties](#cov-on-several-properties-ds-covm-b)). |
 | Who-Is / I-Am, Who-Has / I-Have | Answers discovery requests (DM-DDB-B, DM-DOB-B). This device does not initiate its own Who-Is on start-up (no DM-DDB-A), but it does send an I-Am. |
 | DeviceCommunicationControl | Accepts enable / disable-initiation, with an optional password (DM-DCC-B). |
 | AcknowledgeAlarm, GetEventInformation | Accepts alarm acknowledgement and answers event-status queries (AE-ACK-B, AE-INFO-B). |
@@ -97,166 +277,8 @@ statement, including which services are explicitly *not* enabled.
 | Notification Class | 1 | Crimson |
 
 Every required property of every object, and who answers it, is in
-[docs/PICS.md](docs/PICS.md).
-
-## The scenario: an operator watches a lift car
-
-What a B-EM is for, in one sentence: **it lets a building's operator watch the
-elevators.** Here the Peer is an operator workstation - any BACnet client: a
-BMS front end, CAS BACnet Explorer, or the Python workstation in
-[`tests/`](tests/README.md). It never commands anything:
-
-1. It subscribes, with one **SubscribeCOVPropertyMultiple**, to Lift 1
-   "Mauve"'s `Car_Position`, `Car_Moving_Direction` and `Car_Door_Status`.
-2. A passenger presses 5 in the car. `Registered_Car_Call` lists 5. The car
-   locks its door (`Car_Door_Status` `SAFETY_LOCKED`), goes `UP`, and the
-   workstation hears `Car_Position` 2, 3, 4, 5 - one floor at a time, at the
-   car's speed. At 5 it stops: `STOPPED`, then the door `OPENING`, `OPENED`,
-   `CLOSING`, `CLOSED`, and the call leaves `Registered_Car_Call`. While the door
-   is open, `Landing_Door_Status` shows floor 5's landing door open
-   (cl. 12.59: "the status of a lift car door also reflects the status of the
-   corresponding landing door"). The car never moves with its door open.
-3. **Failure Mode - a door that fails to close.** Something blocks the doorway:
-   the closing door re-opens, again and again. After three tries the car
-   raises **`DOOR_CLOSING_FAULT`** in `Fault_Signals` (cl. 12.59.32: "A door is
-   failing to close") and stays where it is - its calls stay registered, not
-   served. The Lift's FAULT_LISTED fault algorithm (cl. 12.59: "For
-   reliability-evaluation, the FAULT_LISTED fault algorithm can be applied")
-   takes `Reliability` to `FAULTS_LISTED`, `Event_State` to `FAULT` and
-   `Status_Flags` FAULT, and the workstation receives a **to-fault
-   EventNotification** (event type CHANGE_OF_RELIABILITY, cl. 13.2.5.3). Clear
-   the doorway: the door closes, the fault clears with a to-normal
-   notification, and the car goes on.
-4. **The passenger alarm.** A passenger presses the alarm button: the Lift's
-   CHANGE_OF_STATE algorithm on `Passenger_Alarm` (cl. 12.59) sends a to-offnormal
-   **alarm**; GetEventInformation lists it; the operator acknowledges it with
-   AcknowledgeAlarm. Released, it returns to normal.
-5. Everything the workstation might try to change - `Car_Position`,
-   `Passenger_Alarm`, `Out_Of_Service`, any write at all - is refused
-   (write-access-denied), except one: Notification Class 1's `Recipient_List`,
-   which a commissioning tool may write to choose who hears the alarms. A
-   monitor presents, it does not accept modifications of the installation.
-
-Every step is printed on the console as it happens (`SIMULATION: car at floor
-3, up`, `Fault_Signals = { DOOR_CLOSING_FAULT }`, ...).
-
-### What is Simulation
-
-The lift car is **Simulation** (README, TUTORIAL and `simulation/` say so): a
-real B-EM reads its car from the elevator controller over that controller's own
-bus; this example has no elevator, so `simulation/ElevatorCar.cpp` stands in
-for one. It knows nothing about BACnet. It serves floors 1-8, moves one floor
-every 2 s, opens its door for 1 s, holds it 2 s, closes it for 1 s, and runs its
-stops collectively (onward while there is a stop ahead, then back). Simulated
-passengers keep it busy - after 3 s idle someone presses the next floor of a
-fixed tour - and the `s` key presses the car's alarm button.
-
-Everything BACnet does with the car is real: the Lift's properties are read
-from it, every change goes to the stack with `BACnetStack_UpdateValue` (which
-is what drives COV and both event algorithms), and the notifications go to
-Notification Class 1's recipients.
-
-The Wire Tests reach into the Simulation through a **test-only control
-channel** (`simulation/SimulationControl.cpp`): a loopback-only UDP socket,
-off unless the environment variable `BEM_SIMULATION_CONTROL_PORT` names a port.
-It presses buttons in the car (`call 5`, `alarm on`), blocks the doorway
-(`obstruct on`), stops the simulated passengers and speeds the car up for a
-test. A second test-only variable, `BEM_TEST_EVENT_RECIPIENT_PORT`, adds the
-test's workstation (127.0.0.1) to Notification Class 1 as a confirmed
-recipient, so the tests need not write `Recipient_List` first (a real monitor's
-recipients are set at commissioning, by writing `Recipient_List`;
-`recipient_list_test.py` does that). Neither is a command-line option, and neither
-changes what the device does on the BACnet network. Delete `simulation/` and
-read your elevator controller instead.
-
-## F-COVM: SubscribeCOVPropertyMultiple (the headline B-EM capability)
-
-**Analog Input 1 "Bronze"** has both its `Present_Value` AND `Status_Flags`
-marked subscribable (`BACnetStack_SetPropertySubscribable`), on top of the
-device-wide `BACnetStack_SetCOVMultipleSettings` table-capacity call. A client's
-**one** SubscribeCOVPropertyMultiple request naming both properties of Bronze
-gets **one multi-property notification** whenever Bronze's value changes -
-nudge it with the up/down keys and watch. A plain SubscribeCOV on Bronze still
-works too (DS-COV-B): `SetPropertySubscribable` is not required for a standard
-object type's `Present_Value`, only for a second property or COVProperty on any
-property. Bronze's `COV_Increment` is 1.0 (deg C), so each 1.1 nudge notifies;
-clause 12.2 requires it on an Analog Input that supports COV reporting.
-
-Lift 1 "Mauve"'s `Car_Position`, `Car_Moving_Direction` and `Car_Door_Status`
-are subscribable the same way, so a monitoring client can follow the car with
-one SubscribeCOVPropertyMultiple (see [the scenario](#the-scenario-an-operator-watches-a-lift-car)).
-
-## F-ELEVATOR: the elevator object family
-
-**Elevator Group 1 "Maroon"** groups **Lift 1 "Mauve"** (`isGroupOfLifts =
-true`); **Escalator 1 "Mint"** is not a Lift, so it is added with the spec's
-"no reference" sentinel instead of belonging to Maroon. Adding Maroon also
-requires **Positive Integer Value 1 "Turquoise"** to exist first - this example
-adds it explicitly, before Maroon, as the object Maroon's `Machine_Room_ID`
-names (the stack's own doc comment on `BACnetStack_AddElevatorGroupObject`
-reads as though the stack creates it automatically; measured against the
-running stack, it does not).
-
-The stack stores only a handful of each elevator object's properties
-(`Object_Identifier`, `Group_ID`, `Installation_ID`, `Group_Members`, ...);
-everything else - including several properties this profile treats as
-required - comes from four callbacks this example registers, each paging
-through a list- or array-shaped property one element at a time. See
-[TUTORIAL.md](TUTORIAL.md#who-serves-what-lift-1-mauve) for the full
-served-by breakdown.
-
-A **fifth** elevator callback exists in the stack -
-`RegisterCallbackSetElevatorGroupLandingCallControl`, which would accept a
-client's landing-call *command* - and this example **deliberately does not
-register it**. Maroon also has **no `Landing_Call_Control` property at all**:
-135-2024 cl. 12.58.10 says of it "If it is present, it shall be writable", so a
-read-only monitor leaves it out (`supportLandingCallStatus` is `false`, and
-only the read-only `Landing_Calls` list is enabled). That is part of how this
-device guarantees it accepts no command of any kind.
-
-## Intrinsic alarming: the Lift's Passenger_Alarm and Fault_Signals
-
-**Lift 1 "Mauve"** arms both algorithms 135-2024 cl. 12.59 names for a Lift,
-each reporting to **Notification Class 1 "Crimson"**'s recipients:
-
-- an intrinsic **CHANGE_OF_STATE** algorithm on `Passenger_Alarm` ("Lift
-  objects that support intrinsic reporting shall apply the CHANGE_OF_STATE
-  event algorithm on the Passenger_Alarm property. The pAlarmValues parameter
-  shall contain the value TRUE"): a to-offnormal ALARM, priority 100, ack
-  required;
-- the **FAULT_LISTED** fault algorithm on `Fault_Signals` ("For
-  reliability-evaluation, the FAULT_LISTED fault algorithm can be applied"):
-  any active lift fault takes `Reliability` to `FAULTS_LISTED` and the Lift to
-  `FAULT`, notified with event type CHANGE_OF_RELIABILITY, priority 50.
-
-`Passenger_Alarm` reflects a physical alarm button in the car - no API in this
-stack makes it writable, and this device accepts no write to the installation. In this
-example the button is the `s` key (or the test-only control channel), and
-`Fault_Signals` comes from the car Simulation's own fault detection. Both call
-`BACnetStack_UpdateValue`, and the stack's algorithms decide whether to fire.
-Crimson's default recipient is the local subnet broadcast, unconfirmed; its
-`Recipient_List` is writable, so a commissioning tool can replace it;
-`Number_Of_APDU_Retries` is 3, so a confirmed notification to a recipient that
-missed it is sent again.
-
-## The device this example creates
-
-```
-Device 389015  "Chipkin Example B-EM"   (Vendor 389 - Chipkin Automation Systems)
-    ├── Analog Input  1            "Bronze"      read-only sensor (REAL, deg C); F-COVM demo (COV on 2 properties)
-    ├── Binary Input  1            "Emerald"     read-only sensor (active/inactive)
-    ├── Multi-State Input 1        "Hot Pink"    read-only sensor (state 1..3)
-    ├── Network Port 1             "Vermilion"   the BACnet/IP port (required)
-    ├── Elevator Group 1           "Maroon"      groups Mauve; F-ELEVATOR
-    ├── Lift 1                     "Mauve"       the (simulated) car: position, direction, door; CHANGE_OF_STATE on Passenger_Alarm, FAULT_LISTED on Fault_Signals
-    ├── Escalator 1                "Mint"        not grouped (escalators aren't lifts)
-    ├── Positive Integer Value 1   "Turquoise"   Maroon's Machine_Room_ID target (added before Maroon)
-    └── Notification Class 1       "Crimson"     routes Mauve's alarm and fault events
-```
-
-The three inputs plus the Network Port are the series' shared minimum;
-**Maroon, Mauve, Mint, Turquoise and Crimson are the B-EM additions**. Object
-names follow the series' colour convention (Device is always "Chipkin Example B-EM").
+[docs/PICS.md](docs/PICS.md). More: [object types](https://bacnetstack.com/documentation/objects/)
+on bacnetstack.com.
 
 ## Requires the CAS BACnet Stack (licensed product)
 
@@ -280,11 +302,15 @@ gates.
 This is a **self-contained** project. It ships:
 
 - `main.cpp` - the example device.
+- `simulation/` - the simulated lift car, and the test-only control channel the
+  Wire Tests drive it with.
 - `common/` - the shared helper (UDP, callbacks, CLI, keyboard) vendored in.
 - `CMakeLists.txt` - the build, the same on Windows, Linux, and macOS.
 - `docs/PICS.md` - the conformance statement.
-- `tests/` - the Wire Tests (see [Wire Tests](#wire-tests)), and `wiretest/`, the
-  series' shared Python harness they are written against (vendored, like `common/`).
+- `docs/objects.json` - source for `docs/PICS.md`'s generated object tables.
+- `TODO.md` - the known gaps, and open work.
+- `tests/` - the [Wire Tests](#wire-tests), and `wiretest/`, the shared Python
+  harness they are written against (vendored, like `common/`).
 - `submodules/cas-bacnet-stack/` - the **CAS BACnet Stack as a git submodule**
   (private; requires a license - see above). Its sources are compiled into the
   executable, so there is no library or DLL to build, ship, or install.
@@ -329,6 +355,14 @@ first - the build needs the stack submodule.
 If your CAS BACnet Stack lives somewhere other than the bundled submodule, point
 CMake at it: `cmake -B build -S . -D CAS_STACK_DIR=/path/to/cas-bacnet-stack`.
 
+More: [Building the examples](https://bacnetstack.com/documentation/getting-started/building-the-examples/)
+and [stack presets](https://bacnetstack.com/documentation/configuration/presets/)
+on bacnetstack.com. This example builds with the stack's default options. For a
+smaller build, the `STACK_OPTION_PROFILE_B_EM` preset turns on the services
+B-EM requires and the Elevator Group, Lift, Escalator, Positive Integer Value
+and Notification Class object types; choose its other object types (Analog,
+Binary and Multi-State Input, Network Port) yourself.
+
 ## Run
 
 ```bash
@@ -356,8 +390,8 @@ one anyway on start-up, exactly as every example in the series does. It goes
 to the **local subnet broadcast** address (here `192.168.3.255`, computed from
 the Network Port's interface), not the global `255.255.255.255`. As clients
 talk to the device you'll see `RX ... bytes from ...` and `TX ... bytes to ...`
-lines showing the traffic, and once every 30 seconds a
-`Simulated Passenger_Alarm on Lift 1 (Mauve): ACTIVE / cleared` line.
+lines showing the traffic, and a `SIMULATION:` line for every floor the car
+reaches.
 
 The device listens on UDP **47808** (BACnet/IP). Allow that port through your
 firewall. To use a different port, pass `--port` (see below).
@@ -365,7 +399,9 @@ firewall. To use a different port, pass `--port` (see below).
 > **A one-time red `Error:` line about a UUID at start-up is expected and is
 > not your bug** - it is the stack's own debug logging: a BACnet/SC datalink
 > this IP-only example never configures starts anyway and logs it once.
-> [TUTORIAL.md](TUTORIAL.md#troubleshooting) explains it.
+> [TUTORIAL.md](TUTORIAL.md#troubleshooting) explains it. More: [Troubleshooting](https://bacnetstack.com/documentation/getting-started/troubleshooting/)
+> and [debug logging](https://bacnetstack.com/documentation/using-the-stack/debug-logging/)
+> on bacnetstack.com.
 
 ### Command-line options
 
@@ -386,18 +422,18 @@ While the example runs, these keys are available:
 |-----|--------|
 | `h` | Show the version information and this command list. |
 | `q` | Quit. |
-| up arrow | Increase Analog Input 1 (`Bronze`) by 1.1 (also the F-COVM demonstration). |
+| up arrow | Increase Analog Input 1 (`Bronze`) by 1.1 (also feeds its COV subscribers). |
 | down arrow | Decrease Analog Input 1 (`Bronze`) by 1.1. |
-| `s` | Simulation: press (or release) the car's passenger alarm button. |
+| `s` | Press (or release) the simulated car's passenger alarm button. |
 
 There is no other key - the one writable property, `Recipient_List`, is written
-over BACnet. The car moves by
-itself (simulated passengers); the console prints every floor and fault.
+over BACnet. The car moves by itself (simulated passengers); the console prints
+every floor and fault.
 
 ## Verify
 
-With the
-[CAS BACnet Explorer](https://store.chipkin.com/products/tools/cas-bacnet-explorer):
+Use a BACnet client such as the
+[**CAS BACnet Explorer**](https://store.chipkin.com/products/tools/cas-bacnet-explorer):
 
 1. **Discover** - Who-Is -> I-Am from `389015` (vendor `389`).
 2. **Object model** - ten objects including the Elevator Group "Maroon", Lift
@@ -409,14 +445,14 @@ With the
    Notification Class 1's `Recipient_List` (a written list lasts until the
    example restarts). WritePropertyMultiple is rejected as an unsupported
    service.
-4. **F-COVM** - SubscribeCOVPropertyMultiple naming Analog Input 1 (Bronze)'s
-   `Present_Value` AND `Status_Flags`; nudge the value (up/down keys) and
-   confirm **one** notification carries both. Confirm a plain SubscribeCOV on
-   Bronze also works.
-5. **F-ELEVATOR** - ReadProperty every required property of Maroon/Mauve/Mint;
-   confirm `Group_Members` on Maroon lists Mauve; watch Mauve's
-   `Car_Position` change as the simulated passengers ride (or subscribe to it),
-   with `Registered_Car_Call` naming the floor the car is heading for.
+4. **COV on two properties** - SubscribeCOVPropertyMultiple naming Analog
+   Input 1 (Bronze)'s `Present_Value` AND `Status_Flags`; nudge the value
+   (up/down keys) and confirm **one** notification carries both. Confirm a
+   plain SubscribeCOV on Bronze also works.
+5. **The elevator objects** - ReadProperty every required property of
+   Maroon/Mauve/Mint; confirm `Group_Members` on Maroon lists Mauve; watch
+   Mauve's `Car_Position` change as the simulated passengers ride (or subscribe
+   to it), with `Registered_Car_Call` naming the floor the car is heading for.
 6. **Alarming** - press `s`; confirm Mauve's `Event_State` goes OFFNORMAL and an
    EventNotification arrives, then press `s` again for the return to normal.
    AcknowledgeAlarm and GetEventInformation both respond. (The door fault needs
@@ -429,93 +465,96 @@ For a property-by-property review against the conformance statement, see
 
 ## Wire Tests
 
-The scenario above, automated. Python clients - the Peers: an operator
-workstation that is also Crimson's event recipient, and a COV subscriber -
-drive the running example over BACnet/IP from outside it; the test plays the
-car's passengers through the Simulation's control channel. Python 3 standard
-library only:
+The **Wire Tests** are the checks above, automated: Python scripts that start the
+example and act as a BACnet client - an operator workstation that is also
+Crimson's event recipient, and a COV subscriber - talking to it over BACnet/IP
+(UDP) from outside, as a real workstation would; the test plays the car's
+passengers through the simulation's control channel. Python 3 standard library
+only.
+
+| Script | What it proves |
+|---|---|
+| `discovery_test.py` | Every object and every property it lists reads as a value. |
+| `configuration_test.py` | `--deviceID`, `--deviceName`, `--help` and `--xml`. |
+| `car_monitor_test.py` | **What a B-EM is for.** The workstation follows the car floor by floor (COV and RPM): door cycle, speed, car calls, landing doors. |
+| `car_fault_test.py` | **When it fails:** an obstructed door -> `DOOR_CLOSING_FAULT`, FAULT_LISTED, to-fault / to-normal notifications; a faulted car serves no stops. |
+| `passenger_alarm_test.py` | The passenger alarm reported, listed and acknowledged; acknowledging a non-alarm, and every write to the installation, refused. |
+| `recipient_list_test.py` | Commissioning: Notification Class 1's `Recipient_List` written, read back, and used for the next alarm; the default restored; a wrong datatype refused. |
+
+Run them all:
 
 ```bash
-python3 tests/run_wire_tests.py --exe build/BACnetExampleBEM          # Linux/macOS
+python3 tests/run_wire_tests.py --exe build/BACnetExampleBEM              # Linux/macOS
 python tests\run_wire_tests.py --exe build\Release\BACnetExampleBEM.exe   # Windows
 ```
-
-| Script | Proves |
-|---|---|
-| `discovery_test.py` | every object and every property it lists reads as a value |
-| `car_monitor_test.py` | the Profile Function: the workstation follows the car floor by floor (COV and RPM), door cycle, speed, car calls, landing doors |
-| `car_fault_test.py` | Failure Mode: an obstructed door -> `DOOR_CLOSING_FAULT`, FAULT_LISTED, to-fault / to-normal notifications, a faulted car serves no stops |
-| `passenger_alarm_test.py` | the passenger alarm reported, listed and acknowledged; Failure Modes: acknowledging a non-alarm, and every write to the installation refused |
-| `recipient_list_test.py` | commissioning: Notification Class 1's `Recipient_List` written, read back, and used for the next alarm; the default restored; a wrong datatype refused |
 
 It ends with `ALL WIRE TESTS PASSED` (exit 0), in about a minute. Ports: `--port`
 (default 47832) and `--port + 1` for the control channel. CI runs it on Linux
 after the smoke test. [tests/README.md](tests/README.md) says what each check
-proves and which mutation of `main.cpp` makes it fail.
-
+proves, and shows each check failing with its feature removed.
 
 ## The BACnet profile example series
 
-<!-- PROFILE-TABLE:BEGIN (generated from cas-bacnet-stack-examples/docs/profile-table.md - do not edit here) -->
-There is one example repository per standardized device profile in ASHRAE 135-2024 Annex L. An example marked ⛔ is blocked: the stack cannot yet perform that profile's function through its customer interface, and the example's README says what it does today. Pick the profile your device claims, then the language you build in. "Ask" means the example hasn't been built yet for that language - [contact Chipkin](https://store.chipkin.com/contact-us) if you need one.
+<!-- PROFILE-TABLE:BEGIN (the same table is in every example repository: change them all together) -->
+There is one example repository per standardized device profile in ASHRAE 135-2024 Annex L. An example marked ⛔ is blocked: the stack cannot yet perform that profile's function through its public API, and the example's README says what it does today. Pick the profile your device claims, then the language you build in. "Ask" means the example hasn't been built yet for that language - [contact Chipkin](https://store.chipkin.com/contact-us) if you need one.
 
 ### Controllers (Annex L.4)
 
 | Profile | C++ | Node.js | C# | Rust | Python | Go |
 |---|---|---|---|---|---|---|
-| **B-SS** Smart Sensor | [B-SS-CPP](https://github.com/chipkin/BACnetProfileExample-B-SS-CPP) | [B-SS-Node](https://github.com/chipkin/BACnetProfileExample-B-SS-Node) | [B-SS-CS](https://github.com/chipkin/BACnetProfileExample-B-SS-CS) | [B-SS-Rust](https://github.com/chipkin/BACnetProfileExample-B-SS-Rust) | [B-SS-Python](https://github.com/chipkin/BACnetProfileExample-B-SS-Python) | [B-SS-Go](https://github.com/chipkin/BACnetProfileExample-B-SS-Go) |
-| **B-SA** Smart Actuator | [B-SA-CPP](https://github.com/chipkin/BACnetProfileExample-B-SA-CPP) | Ask | Ask | Ask | Ask | Ask |
-| **B-ASC** Application Specific Controller | [B-ASC-CPP](https://github.com/chipkin/BACnetProfileExample-B-ASC-CPP) | [B-ASC-Node](https://github.com/chipkin/BACnetProfileExample-B-ASC-Node) | Ask | Ask | Ask | Ask |
-| **B-AAC** Advanced Application Controller | [B-AAC-CPP](https://github.com/chipkin/BACnetProfileExample-B-AAC-CPP) | Ask | Ask | Ask | Ask | Ask |
-| **B-BC** Building Controller | [B-BC-CPP](https://github.com/chipkin/BACnetProfileExample-B-BC-CPP) | Ask | Ask | Ask | Ask | Ask |
+| [**B-SS**](https://bacnetstack.com/documentation/profiles/b-ss/) Smart Sensor | [B-SS-CPP](https://github.com/chipkin/BACnetProfileExample-B-SS-CPP) | [B-SS-Node](https://github.com/chipkin/BACnetProfileExample-B-SS-Node) | [B-SS-CS](https://github.com/chipkin/BACnetProfileExample-B-SS-CS) | [B-SS-Rust](https://github.com/chipkin/BACnetProfileExample-B-SS-Rust) | [B-SS-Python](https://github.com/chipkin/BACnetProfileExample-B-SS-Python) | [B-SS-Go](https://github.com/chipkin/BACnetProfileExample-B-SS-Go) |
+| [**B-SA**](https://bacnetstack.com/documentation/profiles/b-sa/) Smart Actuator | [B-SA-CPP](https://github.com/chipkin/BACnetProfileExample-B-SA-CPP) | Ask | Ask | Ask | Ask | Ask |
+| [**B-ASC**](https://bacnetstack.com/documentation/profiles/b-asc/) Application Specific Controller | [B-ASC-CPP](https://github.com/chipkin/BACnetProfileExample-B-ASC-CPP) | [B-ASC-Node](https://github.com/chipkin/BACnetProfileExample-B-ASC-Node) | Ask | Ask | Ask | Ask |
+| [**B-AAC**](https://bacnetstack.com/documentation/profiles/b-aac/) Advanced Application Controller | [B-AAC-CPP](https://github.com/chipkin/BACnetProfileExample-B-AAC-CPP) | Ask | Ask | Ask | Ask | Ask |
+| [**B-BC**](https://bacnetstack.com/documentation/profiles/b-bc/) Building Controller | [B-BC-CPP](https://github.com/chipkin/BACnetProfileExample-B-BC-CPP) | Ask | Ask | Ask | Ask | Ask |
 
 ### Life safety controllers (Annex L.5)
 
 | Profile | C++ | Node.js | C# | Rust | Python | Go |
 |---|---|---|---|---|---|---|
-| **B-LSC** Life Safety Controller | [B-LSC-CPP](https://github.com/chipkin/BACnetProfileExample-B-LSC-CPP) | Ask | Ask | Ask | Ask | Ask |
-| **B-ALSC** Advanced Life Safety Controller | [B-ALSC-CPP](https://github.com/chipkin/BACnetProfileExample-B-ALSC-CPP) | Ask | Ask | Ask | Ask | Ask |
+| [**B-LSC**](https://bacnetstack.com/documentation/profiles/b-lsc/) Life Safety Controller | [B-LSC-CPP](https://github.com/chipkin/BACnetProfileExample-B-LSC-CPP) | Ask | Ask | Ask | Ask | Ask |
+| [**B-ALSC**](https://bacnetstack.com/documentation/profiles/b-alsc/) Advanced Life Safety Controller | [B-ALSC-CPP](https://github.com/chipkin/BACnetProfileExample-B-ALSC-CPP) | Ask | Ask | Ask | Ask | Ask |
 
 ### Access control controllers (Annex L.6)
 
 | Profile | C++ | Node.js | C# | Rust | Python | Go |
 |---|---|---|---|---|---|---|
-| **B-ACC** Access Control Controller | [B-ACC-CPP](https://github.com/chipkin/BACnetProfileExample-B-ACC-CPP) ⛔ blocked on [stack #2150](https://github.com/chipkin/cas-bacnet-stack/issues/2150), [#2044](https://github.com/chipkin/cas-bacnet-stack/issues/2044) | Ask | Ask | Ask | Ask | Ask |
-| **B-AACC** Advanced Access Control Controller | [B-AACC-CPP](https://github.com/chipkin/BACnetProfileExample-B-AACC-CPP) ⛔ blocked on [stack #2150](https://github.com/chipkin/cas-bacnet-stack/issues/2150), [#2044](https://github.com/chipkin/cas-bacnet-stack/issues/2044) | Ask | Ask | Ask | Ask | Ask |
+| [**B-ACC**](https://bacnetstack.com/documentation/profiles/b-acc/) Access Control Controller | [B-ACC-CPP](https://github.com/chipkin/BACnetProfileExample-B-ACC-CPP) ⛔ blocked on stack #2150, #2044 | Ask | Ask | Ask | Ask | Ask |
+| [**B-AACC**](https://bacnetstack.com/documentation/profiles/b-aacc/) Advanced Access Control Controller | [B-AACC-CPP](https://github.com/chipkin/BACnetProfileExample-B-AACC-CPP) ⛔ blocked on stack #2150, #2044 | Ask | Ask | Ask | Ask | Ask |
 
 ### Lighting controllers (Annex L.11)
 
 | Profile | C++ | Node.js | C# | Rust | Python | Go |
 |---|---|---|---|---|---|---|
-| **B-LD** Lighting Device | [B-LD-CPP](https://github.com/chipkin/BACnetProfileExample-B-LD-CPP) | Ask | Ask | Ask | Ask | Ask |
-| **B-LS** Lighting Supervisor | [B-LS-CPP](https://github.com/chipkin/BACnetProfileExample-B-LS-CPP) | Ask | Ask | Ask | Ask | Ask |
+| [**B-LD**](https://bacnetstack.com/documentation/profiles/b-ld/) Lighting Device | [B-LD-CPP](https://github.com/chipkin/BACnetProfileExample-B-LD-CPP) | Ask | Ask | Ask | Ask | Ask |
+| [**B-LS**](https://bacnetstack.com/documentation/profiles/b-ls/) Lighting Supervisor | [B-LS-CPP](https://github.com/chipkin/BACnetProfileExample-B-LS-CPP) | Ask | Ask | Ask | Ask | Ask |
 
 ### Elevator controllers (Annex L.13)
 
 | Profile | C++ | Node.js | C# | Rust | Python | Go |
 |---|---|---|---|---|---|---|
-| **B-EM** Elevator Monitor | [B-EM-CPP](https://github.com/chipkin/BACnetProfileExample-B-EM-CPP) | Ask | Ask | Ask | Ask | Ask |
-| **B-EC** Elevator Controller | [B-EC-CPP](https://github.com/chipkin/BACnetProfileExample-B-EC-CPP) | Ask | Ask | Ask | Ask | Ask |
-| **B-AEC** Advanced Elevator Controller | [B-AEC-CPP](https://github.com/chipkin/BACnetProfileExample-B-AEC-CPP) | Ask | Ask | Ask | Ask | Ask |
+| [**B-EM**](https://bacnetstack.com/documentation/profiles/b-em/) Elevator Monitor | [B-EM-CPP](https://github.com/chipkin/BACnetProfileExample-B-EM-CPP) | Ask | Ask | Ask | Ask | Ask |
+| [**B-EC**](https://bacnetstack.com/documentation/profiles/b-ec/) Elevator Controller | [B-EC-CPP](https://github.com/chipkin/BACnetProfileExample-B-EC-CPP) | Ask | Ask | Ask | Ask | Ask |
+| [**B-AEC**](https://bacnetstack.com/documentation/profiles/b-aec/) Advanced Elevator Controller | [B-AEC-CPP](https://github.com/chipkin/BACnetProfileExample-B-AEC-CPP) | Ask | Ask | Ask | Ask | Ask |
 
 ### Authentication and authorization (Annex L.14)
 
 | Profile | C++ | Node.js | C# | Rust | Python | Go |
 |---|---|---|---|---|---|---|
-| **B-AS** Authorization Server | [B-AS-CPP](https://github.com/chipkin/BACnetProfileExample-B-AS-CPP) ⛔ blocked on [stack #2043](https://github.com/chipkin/cas-bacnet-stack/issues/2043) | Ask | Ask | Ask | Ask | Ask |
+| [**B-AS**](https://bacnetstack.com/documentation/profiles/b-as/) Authorization Server | [B-AS-CPP](https://github.com/chipkin/BACnetProfileExample-B-AS-CPP) ⛔ blocked on stack #2043 | Ask | Ask | Ask | Ask | Ask |
 
 ### Miscellaneous (Annex L.7, combinable with any one family)
 
 | Profile | C++ | Node.js | C# | Rust | Python | Go |
 |---|---|---|---|---|---|---|
-| **B-BBMD** Broadcast Management Device | [B-BBMD-CPP](https://github.com/chipkin/BACnetProfileExample-B-BBMD-CPP) | Ask | Ask | Ask | Ask | Ask |
-| **B-ACDC** Access Control Door Controller | [B-ACDC-CPP](https://github.com/chipkin/BACnetProfileExample-B-ACDC-CPP) | Ask | Ask | Ask | Ask | Ask |
-| **B-ACCR** Access Control Credential Reader | [B-ACCR-CPP](https://github.com/chipkin/BACnetProfileExample-B-ACCR-CPP) ⛔ blocked on [stack #3934](https://github.com/chipkin/cas-bacnet-stack/issues/3934) | Ask | Ask | Ask | Ask | Ask |
-| **B-RTR** Router | [B-RTR-CPP](https://github.com/chipkin/BACnetProfileExample-B-RTR-CPP) | Ask | Ask | Ask | Ask | Ask |
-| **B-GW** Gateway | [B-GW-CPP](https://github.com/chipkin/BACnetProfileExample-B-GW-CPP) | Ask | Ask | Ask | Ask | Ask |
-| **B-DAP** Device Address Proxy | [B-DAP-CPP](https://github.com/chipkin/BACnetProfileExample-B-DAP-CPP) ⛔ blocked on [stack #2032](https://github.com/chipkin/cas-bacnet-stack/issues/2032) | Ask | Ask | Ask | Ask | Ask |
-| **B-SCHUB** BACnet/SC Hub | [B-SCHUB-CPP](https://github.com/chipkin/BACnetProfileExample-B-SCHUB-CPP) | Ask | Ask | Ask | Ask | Ask |
-| **B-GENERAL** General device (Annex L.8) | *(satisfied by every example above)* | — | — | — | — | — |
+| [**B-BBMD**](https://bacnetstack.com/documentation/profiles/b-bbmd/) Broadcast Management Device | [B-BBMD-CPP](https://github.com/chipkin/BACnetProfileExample-B-BBMD-CPP) | Ask | Ask | Ask | Ask | Ask |
+| [**B-ACDC**](https://bacnetstack.com/documentation/profiles/b-acdc/) Access Control Door Controller | [B-ACDC-CPP](https://github.com/chipkin/BACnetProfileExample-B-ACDC-CPP) | Ask | Ask | Ask | Ask | Ask |
+| [**B-ACCR**](https://bacnetstack.com/documentation/profiles/b-accr/) Access Control Credential Reader | [B-ACCR-CPP](https://github.com/chipkin/BACnetProfileExample-B-ACCR-CPP) ⛔ blocked on stack #3934 | Ask | Ask | Ask | Ask | Ask |
+| [**B-RTR**](https://bacnetstack.com/documentation/profiles/b-rtr/) Router | [B-RTR-CPP](https://github.com/chipkin/BACnetProfileExample-B-RTR-CPP) | Ask | Ask | Ask | Ask | Ask |
+| [**B-GW**](https://bacnetstack.com/documentation/profiles/b-gw/) Gateway | [B-GW-CPP](https://github.com/chipkin/BACnetProfileExample-B-GW-CPP) | Ask | Ask | Ask | Ask | Ask |
+| [**B-DAP**](https://bacnetstack.com/documentation/profiles/b-dap/) Device Address Proxy | [B-DAP-CPP](https://github.com/chipkin/BACnetProfileExample-B-DAP-CPP) ⛔ blocked on stack #2032 | Ask | Ask | Ask | Ask | Ask |
+| [**B-SCHUB**](https://bacnetstack.com/documentation/profiles/b-schub/) BACnet/SC Hub | [B-SCHUB-CPP](https://github.com/chipkin/BACnetProfileExample-B-SCHUB-CPP) | Ask | Ask | Ask | Ask | Ask |
+| [**B-GENERAL**](https://bacnetstack.com/documentation/profiles/b-general/) General device (Annex L.8) | *(satisfied by every example above)* | — | — | — | — | — |
 
 ### Operator interfaces and workstations (Annex L.1–L.3, L.9–L.10, L.12)
 
@@ -523,25 +562,25 @@ Client-side profiles.
 
 | Profile | C++ | Node.js | C# | Rust | Python | Go |
 |---|---|---|---|---|---|---|
-| **B-OD** Operator Display | [B-OD-CPP](https://github.com/chipkin/BACnetProfileExample-B-OD-CPP) | Ask | Ask | Ask | Ask | Ask |
-| **B-OWS** Operator Workstation | planned | — | — | — | — | — |
-| **B-AWS** Advanced Operator Workstation | planned | — | — | — | — | — |
-| **B-XAWS** Extended Advanced Operator Workstation | planned | — | — | — | — | — |
-| **B-LSAP** Life Safety Annunciator Panel | planned | — | — | — | — | — |
-| **B-LSWS** Life Safety Workstation | planned | — | — | — | — | — |
-| **B-ALSWS** Advanced Life Safety Workstation | planned | — | — | — | — | — |
-| **B-ACSD** Access Control Security Display | planned | — | — | — | — | — |
-| **B-ACWS** Access Control Workstation | planned | — | — | — | — | — |
-| **B-AACWS** Advanced Access Control Workstation | planned | — | — | — | — | — |
-| **B-LOD** Lighting Operator Display | planned | — | — | — | — | — |
-| **B-ALWS** Advanced Lighting Workstation | planned | — | — | — | — | — |
-| **B-LCS** Lighting Control Station | planned | — | — | — | — | — |
-| **B-ALCS** Advanced Lighting Control Station | planned | — | — | — | — | — |
-| **B-ED** Elevator Display | planned | — | — | — | — | — |
-| **B-EWS** Elevator Workstation | planned | — | — | — | — | — |
-| **B-AEWS** Advanced Elevator Workstation | planned | — | — | — | — | — |
+| [**B-OD**](https://bacnetstack.com/documentation/profiles/b-od/) Operator Display | [B-OD-CPP](https://github.com/chipkin/BACnetProfileExample-B-OD-CPP) | Ask | Ask | Ask | Ask | Ask |
+| [**B-OWS**](https://bacnetstack.com/documentation/profiles/b-ows/) Operator Workstation | planned | — | — | — | — | — |
+| [**B-AWS**](https://bacnetstack.com/documentation/profiles/b-aws/) Advanced Operator Workstation | planned | — | — | — | — | — |
+| [**B-XAWS**](https://bacnetstack.com/documentation/profiles/b-xaws/) Extended Advanced Operator Workstation | planned | — | — | — | — | — |
+| [**B-LSAP**](https://bacnetstack.com/documentation/profiles/b-lsap/) Life Safety Annunciator Panel | planned | — | — | — | — | — |
+| [**B-LSWS**](https://bacnetstack.com/documentation/profiles/b-lsws/) Life Safety Workstation | planned | — | — | — | — | — |
+| [**B-ALSWS**](https://bacnetstack.com/documentation/profiles/b-alsws/) Advanced Life Safety Workstation | planned | — | — | — | — | — |
+| [**B-ACSD**](https://bacnetstack.com/documentation/profiles/b-acsd/) Access Control Security Display | planned | — | — | — | — | — |
+| [**B-ACWS**](https://bacnetstack.com/documentation/profiles/b-acws/) Access Control Workstation | planned | — | — | — | — | — |
+| [**B-AACWS**](https://bacnetstack.com/documentation/profiles/b-aacws/) Advanced Access Control Workstation | planned | — | — | — | — | — |
+| [**B-LOD**](https://bacnetstack.com/documentation/profiles/b-lod/) Lighting Operator Display | planned | — | — | — | — | — |
+| [**B-ALWS**](https://bacnetstack.com/documentation/profiles/b-alws/) Advanced Lighting Workstation | planned | — | — | — | — | — |
+| [**B-LCS**](https://bacnetstack.com/documentation/profiles/b-lcs/) Lighting Control Station | planned | — | — | — | — | — |
+| [**B-ALCS**](https://bacnetstack.com/documentation/profiles/b-alcs/) Advanced Lighting Control Station | planned | — | — | — | — | — |
+| [**B-ED**](https://bacnetstack.com/documentation/profiles/b-ed/) Elevator Display | planned | — | — | — | — | — |
+| [**B-EWS**](https://bacnetstack.com/documentation/profiles/b-ews/) Elevator Workstation | planned | — | — | — | — | — |
+| [**B-AEWS**](https://bacnetstack.com/documentation/profiles/b-aews/) Advanced Elevator Workstation | planned | — | — | — | — | — |
 
-⛔ = Blocked Example (blocked on the named stack gap). "Ask" = not yet built for that language; contact Chipkin if you need it. Profile definitions: ANSI/ASHRAE 135-2024 Annex L. BIBB definitions: Annex K. Get the stack: <https://store.chipkin.com/services/stacks/bacnet-stack>.
+⛔ = Blocked Example (blocked on the named stack gap). "Ask" = not yet built for that language; contact Chipkin if you need it. Profile definitions: ANSI/ASHRAE 135-2024 Annex L, and each profile's page on <https://bacnetstack.com/profiles/>. BIBB definitions: Annex K. Get the stack: <https://store.chipkin.com/services/stacks/bacnet-stack>.
 <!-- PROFILE-TABLE:END -->
 
 ## References
@@ -550,15 +589,19 @@ Client-side profiles.
   (Clause 12), alarm and event services (Clause 13), services (Clause 15),
   BACnet/IP (Annex J), device profiles (Annex L). Purchase / preview via the
   [ASHRAE store](https://www.ashrae.org/technical-resources/standards-and-guidelines).
-- **What is BACnet?** - Chipkin's introduction:
-  <https://docs.chipkin.com/protocols/bacnet/>.
-- **CAS BACnet Stack** - product page and documentation:
+- **What is BACnet?** - the BACnet primer:
+  <https://bacnetstack.com/documentation/getting-started/bacnet-primer/>.
+- **CAS BACnet Stack documentation** - <https://bacnetstack.com/documentation/>.
+- **CAS BACnet Stack** - product page:
   <https://store.chipkin.com/services/stacks/bacnet-stack>.
 - **CAS BACnet Explorer** - client for testing this device:
   <https://store.chipkin.com/products/tools/cas-bacnet-explorer>.
+- **B-EC example** (the Elevator Controller: the same elevator objects, plus
+  landing calls and writes) -
+  <https://github.com/chipkin/BACnetProfileExample-B-EC-CPP>.
 - **B-AAC example** (the alarming/notification-class pattern this reuses) -
   <https://github.com/chipkin/BACnetProfileExample-B-AAC-CPP>.
 - **Shared helper used by this example** - [`common/README.md`](common/README.md).
 
 See also [TUTORIAL.md](TUTORIAL.md), [docs/PICS.md](docs/PICS.md),
-[CHANGELOG.md](CHANGELOG.md), and [AGENTS.md](AGENTS.md).
+[CHANGELOG.md](CHANGELOG.md) and [TODO.md](TODO.md) (known gaps).

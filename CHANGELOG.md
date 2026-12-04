@@ -10,6 +10,57 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Updated to CAS BACnet Stack 6.x `83e04a2d` (6.1.2, 2026-12-02).
+- **README in the series order:** "What is the B-EM profile?" (the profile
+  quote moved out of the Status box), the device, the scenario (with what is
+  simulated, COV on several properties, the elevator objects and the alarms
+  under it), what the example supports, and the rest. The internal feature
+  codes are no longer headings: "F-COVM" is "COV on several properties
+  (DS-COVM-B)" and "F-ELEVATOR" is "The elevator objects" (#9). One sentence
+  says why the `Recipient_List` write is not the DS-WP-B BIBB, though
+  `Protocol_Services_Supported` lists WriteProperty (#9).
+- **`BACnetStack_AddElevatorGroupObject` and the Positive Integer Value** (#9):
+  the README now says plainly that the call fails unless Positive Integer Value
+  1 exists first, although the stack's doc comment says the call creates it;
+  re-checked at 6.1.2.
+- **Links to the stack documentation on bacnetstack.com:** the B-EM and B-EC
+  profile pages, every BIBB in the table, building the examples and presets
+  (with what `STACK_OPTION_PROFILE_B_EM` leaves out), troubleshooting and debug
+  logging, the new-device checklist, object types, serving property values, the
+  property callbacks, the Network Port, the `BACnetStack_Tick()` lifecycle,
+  DeviceCommunicationControl, COV and alarms, and DS-COVM-B (#9). The README's
+  "What is BACnet?" now points to the BACnet primer.
+- **The profile example table** links each profile to its bacnetstack.com page,
+  and names the stack issues blocked examples wait on without linking them.
+- **`main.cpp`:** the file header says what the example does instead of which
+  repositories copy it, and no longer points to a README section that does not
+  exist (#9). Sections are numbered 1 to 6 by what they do (the old 1, 2,
+  2b-2d and 3) and named after it, not after feature codes. The property
+  callback section and the DeviceCommunicationControl section explain the
+  `errorCode` argument themselves instead of pointing to other repositories.
+  The unused Network Port `APDU_Length` branch is removed (the stack answers
+  it). The DeviceCommunicationControl password check is one function,
+  `PasswordAccepted`, as in B-EC.
+- **Plain words, no internal material:** feature tags, "canonical" copy notes,
+  history notes, private stack issue links, references to files the reader
+  does not have (`docs/colour-table.md`), and undefined terms ("Peer",
+  "Failure Mode", "Profile Function", "Simulation") are gone from the code,
+  README, TUTORIAL, PICS, `docs/objects.json`, TODO and the Wire Tests. A
+  declined `Object_Name` is described as reading "Object <type>,<instance>",
+  as the stack now answers. Where the code came from is in AGENTS.md.
+  `docs/plan.md` (a stub) is removed.
+- **TODO.md lists only open items.** Moved here from it: after a car door fault
+  cleared, a held `Passenger_Alarm` was not re-judged (stack #3967), and
+  `SetPropertySubscribable` left `COV_Increment` absent (stack #4602); both were
+  fixed in the stack at `1e7dffe2b`.
+
+### Fixed
+
+- **TUTORIAL and AGENTS said no WriteProperty is enabled.** WriteProperty is
+  enabled for Notification Class 1's `Recipient_List`, and every other write is
+  refused with write-access-denied (not rejected as an unsupported service).
+- **Stale text about the passenger alarm:** the README's Run section and a
+  `main.cpp` comment said the alarm is simulated on a 30-second timer; it is
+  pressed with the `s` key (or the test-only control channel).
 
 ## [1.3.1] - 2026-11-02
 

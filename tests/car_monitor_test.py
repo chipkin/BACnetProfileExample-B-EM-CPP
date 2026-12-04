@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: CC0-1.0
 # Public-domain example code (CC0) - see ../LICENSE.
-"""B-EM Wire Test - the Profile Function: a monitoring workstation watches the lift car move.
+"""B-EM Wire Test - what a B-EM is for: a monitoring workstation watches the lift car move.
 
     python3 tests/car_monitor_test.py [--exe build/BACnetExampleBEM] [--port 47832]
 
 ANSI/ASHRAE 135-2024 L.13.3: the B-EM "performs monitoring of an elevator control system".
-The Peer is a Python operator workstation. It learns everything over BACnet: one
+The client is a Python operator workstation. It learns everything over BACnet: one
 SubscribeCOVPropertyMultiple (DS-COVM-B) on the car, and ReadPropertyMultiple snapshots
 (DS-RPM-B) of Car_Position (cl. 12.59.14), Car_Moving_Direction (12.59.15) and
-Car_Door_Status (12.59.17). The test plays the passengers through the Simulation's control
+Car_Door_Status (12.59.17). The test plays the passengers through the simulation's control
 channel: it presses floor buttons inside the car, nothing else.
 
   1. Control: nobody has pressed anything - the car stands at floor 1, STOPPED, door CLOSED,

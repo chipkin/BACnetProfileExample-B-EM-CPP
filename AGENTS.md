@@ -62,8 +62,8 @@ commands above.
 ## Run
 
 ```bash
-./build/BACnetExampleBEM [--port 47808] [--deviceID 389015] [--deviceName "Chipkin Example B-EM"]   # Linux/macOS
-.\build\Release\BACnetExampleBEM.exe [--port 47808] [--deviceID 389015] [--deviceName "Chipkin Example B-EM"]   # Windows
+./build/BACnetExampleBEM [--port 47808] [--deviceID 389015] [--deviceName "Chipkin Example B-EM"] [--dcc-password <string>] [--xml]   # Linux/macOS
+.\build\Release\BACnetExampleBEM.exe [--port 47808] [--deviceID 389015] [--deviceName "Chipkin Example B-EM"] [--dcc-password <string>] [--xml]   # Windows
 ```
 
 Interactive keys while running: `h` help, `q` quit, up/down nudge Analog Input
@@ -130,8 +130,8 @@ the Wire Tests drive it through the test-only control channel
   WriteProperty, consistent with "read-only, unconditionally" above; each change
   is reported with `BACnetStack_UpdateValue`.
 - DeviceCommunicationControl (DM-DCC-B): the stack runs the enable/disable state
-  machine; the `DeviceCommunicationControl` callback just validates
-  `DCC_PASSWORD` (`PasswordAccepted`) and logs. This is a device-management service, not a property
+  machine; the `DeviceCommunicationControl` callback just checks the password
+  (`CASExampleHelper::PasswordMatches`, set with `--dcc-password`) and logs. This is a device-management service, not a property
   write, and does not conflict with the read-only conventions above.
 - Match the surrounding code style: `const`-correct parameters, check every stack
   return value, keep `main.cpp` linear and well-commented.
@@ -171,8 +171,9 @@ after any change. Beyond them, verification is behavioural:
    `tests/passenger_alarm_test.py` (CHANGE_OF_STATE, AcknowledgeAlarm,
    GetEventInformation), `tests/recipient_list_test.py` (the writable
    Recipient_List); by hand, press `s`.
-8. **Device management**: DCC `disable-initiation`/`enable` SimpleACKs; a wrong
-   password (if set) is rejected.
+8. **Device management**: `tests/dcc_test.py` - DCC `disable-initiation`/`enable`
+   SimpleACKs; with `--dcc-password <string>`, a wrong or missing password is
+   rejected.
 9. If you changed the objects or their properties, regenerate `docs/PICS.md`
    (`python tools/gen-objects-properties.py BACnetProfileExample-B-EM-CPP` from
    the series root) and confirm no row comes out flagged with ⚠.

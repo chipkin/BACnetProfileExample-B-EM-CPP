@@ -7,8 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`--dcc-password <string>`**: the DeviceCommunicationControl password is set
+  at start-up (default empty: no password required) instead of a constant in
+  `main.cpp`; `--help` lists it, and a `FYI:` line says when one is set (never
+  what it is). The check is `CASExampleHelper::PasswordMatches`.
+- **`tests/dcc_test.py`**: a wrong or missing password refused with
+  PASSWORD_FAILURE, the deprecated DISABLE with SERVICE_REQUEST_DENIED,
+  DISABLE_INITIATION and ENABLE accepted with the right one; without
+  `--dcc-password` no password is needed.
+
 ### Changed
 
+- `common/` updated to 3.7.0 (shared password check, `--help` hook).
+- The simulation's console lines start with `Simulation:` (was `SIMULATION:`),
+  as in the rest of the series.
+- `configuration_test.py` checks that `--help` lists `--dcc-password`;
+  `discovery_test.py` describes the three Network Port checks instead of citing
+  tracker numbers.
 - Updated to CAS BACnet Stack 6.x `83e04a2d` (6.1.2, 2026-12-02).
 - **README in the series order:** "What is the B-EM profile?" (the profile
   quote moved out of the Status box), the device, the scenario (with what is

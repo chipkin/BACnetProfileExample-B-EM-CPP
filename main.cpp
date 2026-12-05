@@ -82,7 +82,8 @@
 // Interactive keys (handled by the shared helper): h = help, q = quit,
 // up/down = nudge Analog Input 1 by +/-1.1, s = press/release the car's
 // passenger alarm button (the simulation).
-// Command line: --port <n>, --deviceID <n>, --deviceName <text>, --xml. The Wire
+// Command line: --port <n>, --deviceID <n>, --deviceName <text>, --dcc-password
+// <text>, --xml. The Wire
 // Tests use two test-only environment variables, BEM_SIMULATION_CONTROL_PORT and
 // BEM_TEST_EVENT_RECIPIENT_PORT (README "What is simulated"); neither changes
 // what this device does on the BACnet network.
@@ -175,10 +176,12 @@ static const char* MODEL_NAME = "CAS BACnet Stack Example - B-EM";
 
 // DeviceCommunicationControl password. A management station may include a password
 // with a DeviceCommunicationControl request; the device accepts the command only if
-// it matches. Set to NULL/empty to accept any request (no password required). It
-// crosses the wire in PLAINTEXT - a guard against accidents, not a security
-// boundary. Change this to your device's secret before shipping.
-static const char* DCC_PASSWORD = "";  // "" = no password required
+// it matches. Empty = accept any request (no password required). The default is
+// empty; `--dcc-password <string>` sets it at start-up (main() below). It crosses
+// the wire in PLAINTEXT - a guard against accidents, not a security boundary. In
+// your product, set it from your own configuration.
+static const char* DEFAULT_DCC_PASSWORD = "";  // "" = no password required
+static const char* g_dccPassword = DEFAULT_DCC_PASSWORD;
 
 // Application_Software_Version (12) is just APP_VERSION - one source of
 // truth, so it can never drift from what --version/the startup banner
@@ -958,25 +961,6 @@ bool GetSequenceLiftLandingDoorStatus(const uint32_t deviceInstance, const uint3
 // the stack refuses it.
 // -----------------------------------------------------------------------------
 
-// The password check. A device with no configured password (DCC_PASSWORD == "")
-// accepts any request. Compare the length first, then the bytes - never strcmp a
-// BACnet CharacterString, which may contain a NUL. The password crosses the wire
-// in PLAINTEXT, so it is a guard against accidents, not a security boundary.
-static bool PasswordAccepted(const char* password, uint32_t passwordLength) {
-    const uint32_t requiredLength = (uint32_t)strlen(DCC_PASSWORD);
-    if (requiredLength == 0) {
-        return true; // no password required
-    }
-    if (password == NULL || passwordLength != requiredLength) {
-        return false;
-    }
-    unsigned diff = 0;
-    for (uint32_t i = 0; i < requiredLength; ++i) {
-        diff |= (unsigned)((unsigned char)password[i] ^ (unsigned char)DCC_PASSWORD[i]);
-    }
-    return diff == 0;
-}
-
 bool DeviceCommunicationControl(const uint32_t deviceInstance, const uint8_t enableDisable,
                                 const char* password, const uint8_t passwordLength,
                                 const bool useTimeDuration, const uint16_t timeDuration,
@@ -985,7 +969,9 @@ bool DeviceCommunicationControl(const uint32_t deviceInstance, const uint8_t ena
         *errorCode = ERROR_CODE_OPTIONAL_FUNCTIONALITY_NOT_SUPPORTED;
         return false;
     }
-    if (!PasswordAccepted(password, passwordLength)) {
+    // The password crosses the wire in plaintext: a guard against accidents, not a
+    // security boundary. With no --dcc-password, any request is accepted.
+    if (!CASExampleHelper::PasswordMatches(password, passwordLength, g_dccPassword)) {
         printf("DeviceCommunicationControl: REJECTED (password failure)\n");
         *errorCode = ERROR_CODE_PASSWORD_FAILURE;
         return false;
@@ -1074,11 +1060,11 @@ static void ReportCarChanges(uint32_t changes) {
         // Fault_Signals is the FAULT_LISTED algorithm's monitored list: this is the
         // call that takes Mauve to FAULT (and back to NORMAL) and notifies Crimson.
         BACnetStack_UpdateValue(g_deviceInstance, OBJECT_TYPE_LIFT, LIFT_INSTANCE, PROPERTY_IDENTIFIER_FAULT_SIGNALS);
-        printf("SIMULATION: Lift 1 (Mauve) Fault_Signals %s\n",
+        printf("Simulation: Lift 1 (Mauve) Fault_Signals %s\n",
                g_car.Faulted() ? "= { DOOR_CLOSING_FAULT } - a door is failing to close" : "cleared");
     }
     if (changes & (ElevatorSimulation::CHANGE_POSITION | ElevatorSimulation::CHANGE_DIRECTION)) {
-        printf("SIMULATION: car at floor %u, %s\n", g_car.Position(),
+        printf("Simulation: car at floor %u, %s\n", g_car.Position(),
                ElevatorSimulation::DirectionName(g_car.MovingDirection()));
     }
 }
@@ -1090,7 +1076,7 @@ static void SetPassengerAlarm(bool active) {
     g_liftPassengerAlarm = active;
     // Passenger_Alarm is the CHANGE_OF_STATE algorithm's pMonitoredValue (cl. 12.59.24).
     BACnetStack_UpdateValue(g_deviceInstance, OBJECT_TYPE_LIFT, LIFT_INSTANCE, PROPERTY_IDENTIFIER_PASSENGER_ALARM);
-    printf("SIMULATION: Lift 1 (Mauve) passenger alarm button %s\n", active ? "PRESSED" : "released");
+    printf("Simulation: Lift 1 (Mauve) passenger alarm button %s\n", active ? "PRESSED" : "released");
 }
 
 // Simulated passengers: once the car has stood idle for a while, someone gets in
@@ -1105,7 +1091,7 @@ static void RunSimulatedTraffic(uint32_t elapsedMilliseconds) {
     g_simulatedTrafficNext = (g_simulatedTrafficNext + 1) % (sizeof(SIMULATED_TRAFFIC_TOUR) / sizeof(SIMULATED_TRAFFIC_TOUR[0]));
     g_carIdleMilliseconds = 0;
     if (g_car.RequestStop(floor)) {
-        printf("SIMULATION: a passenger presses %u in the car\n", floor);
+        printf("Simulation: a passenger presses %u in the car\n", floor);
     }
 }
 
@@ -1130,7 +1116,7 @@ static void RunSimulationCommand(const char* command, char* reply, size_t replyL
         SetPassengerAlarm(on);
     } else if (fieldCount == 2 && strcmp(verb, "obstruct") == 0 && onOrOff) {
         g_car.SetObstructed(on);
-        printf("SIMULATION: something %s the car doorway\n", on ? "is blocking" : "no longer blocks");
+        printf("Simulation: something %s the car doorway\n", on ? "is blocking" : "no longer blocks");
     } else if (fieldCount == 2 && strcmp(verb, "traffic") == 0 && onOrOff) {
         g_simulatedTraffic = on;
     } else if (fieldCount == 2 && strcmp(verb, "call") == 0) {
@@ -1192,19 +1178,23 @@ int main(int argc, char** argv) {
     }
 
     // --- Command line + version --------------------------------------------
-    // The help lists only the options this example reads: no --dcc-password (the
-    // DeviceCommunicationControl password is DCC_PASSWORD in this file, not a
-    // command-line option), and --deviceName (read below).
+    // The help lists exactly the options this example reads: --dcc-password (a
+    // B-EM executes DeviceCommunicationControl), --deviceName and --xml (below).
     if (CASExampleHelper::HandleHelpAndVersionArgs(argc, argv, APP_NAME, APP_VERSION,
-                                                   false,   // no --dcc-password
+                                                   true,    // --dcc-password
                                                    true)) { // --deviceName
         return 0;
     }
     const uint16_t port = CASExampleHelper::ParsePortArg(argc, argv, 47808);
     g_deviceInstance = CASExampleHelper::ParseDeviceIdArg(argc, argv, g_deviceInstance);
     g_deviceName = CASExampleHelper::ParseDeviceNameArg(argc, argv, DEVICE_NAME);
+    g_dccPassword = CASExampleHelper::ParseDccPasswordArg(argc, argv, DEFAULT_DCC_PASSWORD);
     CASExampleHelper::ParseXmlLogArg(argc, argv); // --xml: dump every RX/TX frame as XML instead of one line (off by default)
     CASExampleHelper::PrintVersion(APP_NAME, APP_VERSION);
+    if (g_dccPassword[0] != '\0') {
+        // Say THAT a password is set, never what it is.
+        printf("FYI: DeviceCommunicationControl requires a password (--dcc-password).\n");
+    }
 
     // --- Bind the BACnet/IP socket -----------------------------------------
     if (!CASExampleHelper::SetupUDP(port)) {

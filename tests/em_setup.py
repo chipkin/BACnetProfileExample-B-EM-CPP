@@ -77,13 +77,14 @@ def parser(description):
     return arguments
 
 
-def start_monitor(args, recipient_port=None, label="elevator monitor"):
-    """Start the example with its simulation control channel on --port + 1 and, if given, the
-    test event recipient (a Workstation's port) as Crimson's confirmed recipient."""
+def start_monitor(args, recipient_port=None, label="elevator monitor", options=()):
+    """Start the example with `options` added to its command line, its simulation control
+    channel on --port + 1 and, if given, the test event recipient (a Workstation's port) as
+    Crimson's confirmed recipient."""
     environment = {"BEM_SIMULATION_CONTROL_PORT": str(args.port + 1)}
     if recipient_port is not None:
         environment["BEM_TEST_EVENT_RECIPIENT_PORT"] = str(recipient_port)
-    return wiretest.start(args.exe, ["--port", args.port], label, environment)
+    return wiretest.start(args.exe, ["--port", args.port, *options], label, environment)
 
 
 def control(args):

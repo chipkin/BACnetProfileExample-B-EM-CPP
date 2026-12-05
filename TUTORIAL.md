@@ -36,12 +36,12 @@ event algorithms never hear of the change. Delete `simulation/` (and its two
 test-only environment variables) when you do.
 
 **Change the device identity before you ship** - vendor ID, vendor name, model
-name, description, firmware revision, device name and the
+name, description, firmware revision, device name and the default
 `DeviceCommunicationControl` password are all in the
 `CHANGE ALL OF THIS BEFORE YOU SHIP` block at the top of `main.cpp`, with a
 per-field comment saying what to change it to. The device name there is only
 the default: each unit takes its own with `--deviceName` at start-up, as it
-takes its instance with `--deviceID`. That block is the authoritative
+takes its instance with `--deviceID` and its password with `--dcc-password`. That block is the authoritative
 checklist; it is in the source rather than here so it cannot be skipped by
 someone who only reads the code. The full checklist for
 a new device is on bacnetstack.com:

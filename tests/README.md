@@ -159,15 +159,29 @@ monitor is started three ways, and its help is checked:
    gets an I-Have from Device 389915 with that name (DM-DOB-B).
 3. **Boundaries:** an empty name and a 256-byte name each print a warning and
    keep the default; a 255-byte name (the limit) reads back whole.
-4. **The command line:** `--help` lists `--port`, `--deviceID`, `--deviceName`
-   and `--xml`, and not `--dcc-password` (the DeviceCommunicationControl
-   password is set in `main.cpp`, not on the command line); with `--xml` the
-   console shows each frame as an XML block.
+4. **The command line:** `--help` lists `--port`, `--deviceID`, `--deviceName`,
+   `--dcc-password` and `--xml` (`dcc_test.py` checks what `--dcc-password`
+   does); with `--xml` the console shows each frame as an XML block.
 
 Against the binary from before `--deviceName` (2026-10-23, Windows) it fails 6
 of 12 checks (the configured name, the ready line, the Who-Has, both warnings,
 the 255-byte name); against the binary before `--xml` and the help fix, 2 of 18
 (the help lists `--dcc-password`; no XML).
+
+## `dcc_test.py` - DeviceCommunicationControl, with a password (DM-DCC-B)
+
+The test checks what a management station sees:
+
+1. Started with `--dcc-password olive`: the console says a password is required,
+   and does not print it.
+2. **When it fails:** DISABLE_INITIATION with a wrong password, and with none ->
+   Error SECURITY / PASSWORD_FAILURE (4/26) (cl. 16.1.1.3.1); the deprecated
+   DISABLE with the right password -> Error SERVICES / SERVICE_REQUEST_DENIED
+   (5/29). The monitor still answers a ReadProperty.
+3. **DISABLE_INITIATION** with the right password -> SimpleACK, and the console
+   shows it; a ReadProperty and a Who-Is are still answered (cl. 16.1.2).
+4. **ENABLE** with the right password -> SimpleACK; the monitor answers.
+5. Started without `--dcc-password`: ENABLE with no password -> SimpleACK.
 
 ## What it found
 

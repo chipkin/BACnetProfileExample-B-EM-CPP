@@ -24,7 +24,7 @@ TimeSynchronization of any kind**, and WriteProperty only for Notification Class
 
 > **Versions:** this document describes **example v1.3.1**, built and verified
 > against **CAS BACnet Stack 6.0.23** (`6.x` @ `1e7dffe2b`), at
-> **Protocol_Revision 30**, with the vendored `common/` helper at **v3.6.1**.
+> **Protocol_Revision 30**, with the vendored `common/` helper at **v3.7.0**.
 > Running the example prints all three - if what it prints disagrees with this
 > line, trust the program and check `CHANGELOG.md`.
 
@@ -102,7 +102,7 @@ BMS front end, CAS BACnet Explorer, or the Python workstation in
    which a commissioning tool may write to choose who hears the alarms. A
    monitor presents, it does not accept modifications of the installation.
 
-Every step is printed on the console as it happens (`SIMULATION: car at floor
+Every step is printed on the console as it happens (`Simulation: car at floor
 3, up`, `Fault_Signals = { DOOR_CLOSING_FAULT }`, ...), and every one is a
 [Wire Test](#wire-tests).
 
@@ -378,7 +378,7 @@ Expected output:
 ```
 BACnet B-EM (Elevator Monitor) Example - C++ v1.3.1
 CAS BACnet Stack version: 6.0.23.0
-Common helper (common/) version: 3.6.1
+Common helper (common/) version: 3.7.0
 FYI: Listening for BACnet/IP on UDP port 47808 (Network Port 1).
 TX 21 bytes to 192.168.3.255:47808 (broadcast) (Network Port 1)
 FYI: Device 389015 ("Chipkin Example B-EM") ready. Vendor ID 389. Read-only monitor - the only write accepted is Notification Class 1's Recipient_List. Press 'h' for help.
@@ -390,7 +390,7 @@ one anyway on start-up, exactly as every example in the series does. It goes
 to the **local subnet broadcast** address (here `192.168.3.255`, computed from
 the Network Port's interface), not the global `255.255.255.255`. As clients
 talk to the device you'll see `RX ... bytes from ...` and `TX ... bytes to ...`
-lines showing the traffic, and a `SIMULATION:` line for every floor the car
+lines showing the traffic, and a `Simulation:` line for every floor the car
 reaches.
 
 The device listens on UDP **47808** (BACnet/IP). Allow that port through your
@@ -409,6 +409,7 @@ firewall. To use a different port, pass `--port` (see below).
 |--------|---------|---------|
 | `--port <n>` | `47808` | UDP port to listen on (BACnet/IP). |
 | `--deviceID <n>` | `389015` | The device's BACnet instance number (BACnet requires this to be configurable). |
+| `--dcc-password <string>` | `""` (none) | The password DeviceCommunicationControl requires. Empty accepts any request. It crosses the wire in plaintext: a guard against accidents, not security. |
 | `--deviceName <text>` | `Chipkin Example B-EM` | The Device object's `Object_Name`, 1..255 bytes, no control characters. It must be unique across the BACnet internetwork, so give every unit its own (BACnet requires it to be configurable, like the instance). An invalid value prints a warning and keeps the default. |
 | `--xml` | off | Print every received and sent BACnet message as an indented XML block instead of a one-line summary (very verbose; for protocol debugging). |
 | `--help`, `-h` | - | Show usage and exit. |
@@ -479,6 +480,7 @@ only.
 | `car_monitor_test.py` | **What a B-EM is for.** The workstation follows the car floor by floor (COV and RPM): door cycle, speed, car calls, landing doors. |
 | `car_fault_test.py` | **When it fails:** an obstructed door -> `DOOR_CLOSING_FAULT`, FAULT_LISTED, to-fault / to-normal notifications; a faulted car serves no stops. |
 | `passenger_alarm_test.py` | The passenger alarm reported, listed and acknowledged; acknowledging a non-alarm, and every write to the installation, refused. |
+| `dcc_test.py` | DM-DCC-B. Started with `--dcc-password`: a wrong or missing password is refused with `password-failure`, the deprecated `disable` with `service-request-denied`; `disable-initiation` and `enable` with the right password are accepted, and the monitor keeps answering reads and Who-Is. Started without it, no password is needed. |
 | `recipient_list_test.py` | Commissioning: Notification Class 1's `Recipient_List` written, read back, and used for the next alarm; the default restored; a wrong datatype refused. |
 
 Run them all:

@@ -12,9 +12,9 @@ elevator objects by another device, but is not required to support modifications
 one accepts none. L.13.3 Alarm and Event Management includes "Notifying other recipients
 that the acknowledgment has been received".
 
-The Peer is an operator workstation (wiretest.Workstation), Crimson's confirmed recipient
+The client is an operator workstation (wiretest.Workstation), Crimson's confirmed recipient
 (test-only, BEM_TEST_EVENT_RECIPIENT_PORT). The test presses the car's alarm button through
-the Simulation's control channel.
+the simulation's control channel.
 
   1. Control: Passenger_Alarm FALSE, Event_State NORMAL, nothing in GetEventInformation.
   2. A passenger presses the alarm button: Passenger_Alarm TRUE, Event_State OFFNORMAL,
@@ -24,7 +24,7 @@ the Simulation's control channel.
   4. The operator acknowledges (AE-ACK-B): SimpleACK, Acked_Transitions to-offnormal TRUE,
      and an ACK_NOTIFICATION for that transition reaches the recipients.
   5. The button is released: Event_State NORMAL and a to-normal notification arrives.
-  6. Failure Modes: an AcknowledgeAlarm for the Escalator (which has no alarm) is refused,
+  6. When it fails: an AcknowledgeAlarm for the Escalator (which has no alarm) is refused,
      and so is every WriteProperty - Car_Position, Passenger_Alarm, Out_Of_Service - because a
      monitor accepts no modifications. Car_Position is unchanged afterwards.
 """
@@ -124,7 +124,7 @@ def main():
                notification.describe() if notification else
                f"got {[received.describe() for received in workstation.notifications_since(mark)]}")
 
-        # --- 6. Failure Modes ------------------------------------------------------------------------
+        # --- 6. When it fails ------------------------------------------------------------------------
         if notification is not None:
             answer = setup.acknowledge(workstation, args, ESCALATOR, alarm.EVENT_STATE_NORMAL, notification.time_stamp)
             record("AcknowledgeAlarm for Escalator 1 (no alarm there) is refused", refused(answer), answer.describe())

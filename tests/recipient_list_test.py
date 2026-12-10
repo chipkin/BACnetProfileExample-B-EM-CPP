@@ -12,7 +12,7 @@ This device's Recipient_List IS writable - the one property a B-EM accepts a wri
 commissioning tool chooses who hears the alarms, and the start-up entry (unconfirmed, to the
 subnet's broadcast address) is only its default.
 
-The Peer is an operator workstation (wiretest.Workstation). The example starts WITHOUT the
+The client is an operator workstation (wiretest.Workstation). The example starts WITHOUT the
 test-only recipient (BEM_TEST_EVENT_RECIPIENT_PORT), so the workstation hears an alarm only if
 the Recipient_List it writes names it.
 
@@ -23,7 +23,7 @@ the Recipient_List it writes names it.
      from Lift 1 reaches the workstation; the button is released: OFFNORMAL -> NORMAL.
   4. The default is written back: SimpleACK, reads back as at start-up, and the next alarm
      reaches the workstation no more (control: the list decides who hears it).
-  5. Failure Modes: a Recipient_List write with the wrong datatype is refused and changes
+  5. When it fails: a Recipient_List write with the wrong datatype is refused and changes
      nothing; WriteProperty to any other property is still refused (passenger_alarm_test.py).
 """
 import sys
@@ -114,7 +114,7 @@ def main():
                silence.describe() if silence else f"nothing in {QUIET_WAIT} s")
         hands.send("alarm off")
 
-        # --- 5. Failure Modes ----------------------------------------------------------------------
+        # --- 5. When it fails ----------------------------------------------------------------------
         answer = write_list(workstation, args, application_unsigned(5))
         record("WriteProperty Recipient_List with the wrong datatype (Unsigned) is refused", refused(answer),
                answer.describe())

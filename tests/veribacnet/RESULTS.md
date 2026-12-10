@@ -104,8 +104,8 @@ not run: the 7.3.1.11.3 and 7.3.1.11.4 Acked_Transitions tests, and the 8.4 and
 8.5 event notification initiation tests (the tool does not yet resolve "any of
 the 8.4 / 8.5 tests"). All tracked.
 
-DeviceCommunicationControl was tested without a password: this example has no
-`--dcc-password` option, and its DCC password is a constant in `main.cpp` that
-ships empty.
+DeviceCommunicationControl was tested without a password: the example was
+started without `--dcc-password`, so it requires none. `tests/dcc_test.py`
+covers the password.
 
 No public issue has been opened for any of these.

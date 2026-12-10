@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: CC0-1.0
 # Public-domain example code (CC0) - see ../LICENSE.
-"""B-EM Wire Test - Failure Mode: a car door that fails to close, reported as a lift fault.
+"""B-EM Wire Test - when it fails: a car door that fails to close, reported as a lift fault.
 
     python3 tests/car_fault_test.py [--exe build/BACnetExampleBEM] [--port 47832]
 
@@ -11,9 +11,9 @@ algorithm". Cl. 12.59: "For reliability-evaluation, the FAULT_LISTED fault algor
 applied." Cl. 13.2.5.3: "For all transitions to, or from, the FAULT state, the corresponding
 event notification shall use the Event Type CHANGE_OF_RELIABILITY."
 
-The Peer is an operator workstation (wiretest.Workstation) that the example notifies,
+The client is an operator workstation (wiretest.Workstation) that the example notifies,
 confirmed (the test-only recipient, BEM_TEST_EVENT_RECIPIENT_PORT). The test blocks the car's
-doorway through the Simulation's control channel; everything it checks arrives over BACnet.
+doorway through the simulation's control channel; everything it checks arrives over BACnet.
 
   1. Control: the car stands at floor 3 with its door open, Fault_Signals empty, Reliability
      NO_FAULT_DETECTED, Event_State NORMAL, Status_Flags FAULT clear.

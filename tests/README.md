@@ -6,9 +6,9 @@ They are written against the series' shared harness in
 specific to this device is here. Python 3 standard library only - nothing to
 `pip install`.
 
-They prove the B-EM Profile Function - ANSI/ASHRAE 135-2024 L.13.3: "A B-EM
+They prove what a B-EM is for - ANSI/ASHRAE 135-2024 L.13.3: "A B-EM
 device performs monitoring of an elevator control system" - against a
-Python-simulated operator workstation, plus its Failure Modes. Each check has
+Python-simulated operator workstation, plus the ways it fails. Each check has
 been shown to fail with its feature removed (see [Mutation results](#mutation-results)).
 
 ## Running
@@ -22,14 +22,14 @@ python3 tests/run_wire_tests.py --exe build/BACnetExampleBEM
 On Windows, `--exe build\Release\BACnetExampleBEM.exe` (or the
 `build\static` tree). It ends with `ALL WIRE TESTS PASSED` (exit 0) or the
 scripts that failed, in about a minute. `--port` (default 47832) is the UDP
-port the test starts the device on; `--port + 1` is the Simulation's control
+port the test starts the device on; `--port + 1` is the simulation's control
 channel. CI (`.github/workflows/release.yml`) runs it on Linux after the smoke
 test.
 
 ## The setup
 
 ```
-operator workstation (127.0.0.1, ephemeral UDP port)   - the Peer: reads, COV, acks;
+operator workstation (127.0.0.1, ephemeral UDP port)   - the client: reads, COV, acks;
     |  BACnet/IP, unicast                                  Crimson's confirmed recipient
 BACnetExampleBEM  UDP --port                           - Device 389015, Lift 1 "Mauve"
     ^
@@ -37,7 +37,7 @@ BACnetExampleBEM  UDP --port                           - Device 389015, Lift 1 "
 the test, playing the car's passengers                 (BEM_SIMULATION_CONTROL_PORT)
 ```
 
-The Peers are Python BACnet clients (`wiretest.Client`, `wiretest.Workstation`),
+The clients are Python BACnet clients (`wiretest.Client`, `wiretest.Workstation`),
 never another example's binary. The control channel is not BACnet: it presses
 buttons inside the simulated car (`call 5`, `alarm on`), blocks its doorway
 (`obstruct on`), turns the simulated passengers off and speeds the car up
@@ -54,7 +54,7 @@ car from moving on while the test waits. The ordered checks (floor by floor,
 door cycle) come from COV notifications, which the OS queues for the
 subscriber's socket, so a stalled test process misses none of them.
 
-## `car_monitor_test.py` - the Profile Function
+## `car_monitor_test.py` - what a B-EM is for
 
 1. **Control**: no call - the car stands at floor 1, `STOPPED`, door `CLOSED`,
    and stays there; the COV subscription's first notification says so and no
@@ -73,7 +73,7 @@ subscriber's socket, so a stalled test process misses none of them.
    notification for this subscriber from Device 389015.
 6. Down to 2: the same checks, `DOWN`, and COV 4, 3, 2.
 
-## `car_fault_test.py` - Failure Mode: a door that fails to close
+## `car_fault_test.py` - when it fails: a door that fails to close
 
 1. **Control**: car at floor 3, door open, `Fault_Signals` empty, `Reliability`
    `NO_FAULT_DETECTED`, `Event_State` `NORMAL`, no notification.
@@ -99,7 +99,7 @@ subscriber's socket, so a stalled test process misses none of them.
    **ACK_NOTIFICATION** reaches the recipients (L.13.3: "Notifying other
    recipients that the acknowledgment has been received").
 5. Released: `NORMAL`, and an OFFNORMAL -> NORMAL notification.
-6. **Failure Modes**: AcknowledgeAlarm for Escalator 1 (no alarm) is refused;
+6. **When it fails**: AcknowledgeAlarm for Escalator 1 (no alarm) is refused;
    WriteProperty to `Car_Position`, `Passenger_Alarm` and `Out_Of_Service` is
    refused (a B-EM accepts no modifications); `Car_Position` is unchanged.
 
@@ -117,7 +117,7 @@ starts without the test-only recipient.
    the written recipient; released: OFFNORMAL -> NORMAL.
 4. The default is written back and reads back as at start-up; the next alarm
    does not reach the workstation (control).
-5. **Failure Modes**: a `Recipient_List` write with the wrong datatype is refused
+5. **When it fails**: a `Recipient_List` write with the wrong datatype is refused
    and changes nothing.
 
 ## `discovery_test.py` - every listed property reads as a value
@@ -159,15 +159,29 @@ monitor is started three ways, and its help is checked:
    gets an I-Have from Device 389915 with that name (DM-DOB-B).
 3. **Boundaries:** an empty name and a 256-byte name each print a warning and
    keep the default; a 255-byte name (the limit) reads back whole.
-4. **The command line:** `--help` lists `--port`, `--deviceID`, `--deviceName`
-   and `--xml`, and not `--dcc-password` (the DeviceCommunicationControl
-   password is set in `main.cpp`, not on the command line); with `--xml` the
-   console shows each frame as an XML block.
+4. **The command line:** `--help` lists `--port`, `--deviceID`, `--deviceName`,
+   `--dcc-password` and `--xml` (`dcc_test.py` checks what `--dcc-password`
+   does); with `--xml` the console shows each frame as an XML block.
 
 Against the binary from before `--deviceName` (2026-10-23, Windows) it fails 6
 of 12 checks (the configured name, the ready line, the Who-Has, both warnings,
 the 255-byte name); against the binary before `--xml` and the help fix, 2 of 18
 (the help lists `--dcc-password`; no XML).
+
+## `dcc_test.py` - DeviceCommunicationControl, with a password (DM-DCC-B)
+
+The test checks what a management station sees:
+
+1. Started with `--dcc-password olive`: the console says a password is required,
+   and does not print it.
+2. **When it fails:** DISABLE_INITIATION with a wrong password, and with none ->
+   Error SECURITY / PASSWORD_FAILURE (4/26) (cl. 16.1.1.3.1); the deprecated
+   DISABLE with the right password -> Error SERVICES / SERVICE_REQUEST_DENIED
+   (5/29). The monitor still answers a ReadProperty.
+3. **DISABLE_INITIATION** with the right password -> SimpleACK, and the console
+   shows it; a ReadProperty and a Who-Is are still answered (cl. 16.1.2).
+4. **ENABLE** with the right password -> SimpleACK; the monitor answers.
+5. Started without `--dcc-password`: ENABLE with no password -> SimpleACK.
 
 ## What it found
 
@@ -224,4 +238,4 @@ Windows STATIC, stack `6.x` @ `64b2cfac5`, 2026-10-16.
 | M14 door interlock removed (the car leaves without closing its door) | `car_fault_test.py` | CAUGHT (10/13) | The closing door meets the obstruction and re-opens (CLOSING -> OPENING) |
 | M14b the same, against `car_monitor_test.py` | `car_monitor_test.py` | SURVIVED (21/21) | none - expected: that test never calls the car while its door is open; M14 is caught by `car_fault_test.py` |
 
-M8 and M13 were re-run after the Simulation's last change (the dead guard removed, `ClearStops` added for B-EC); both still caught. `passenger_alarm_test.py`'s ACK_NOTIFICATION check was added after M18 ran; M18 (AcknowledgeAlarm refused) removes the acknowledgment it checks.
+M8 and M13 were re-run after the simulation's last change (the dead guard removed, `ClearStops` added); both still caught. `passenger_alarm_test.py`'s ACK_NOTIFICATION check was added after M18 ran; M18 (AcknowledgeAlarm refused) removes the acknowledgment it checks.

@@ -4,7 +4,7 @@
 
 The setup, all on one host:
 
-    Peer: monitoring client / operator workstation (127.0.0.1, ephemeral UDP port)
+    Client: monitoring client / operator workstation (127.0.0.1, ephemeral UDP port)
         |  BACnet/IP: ReadProperty(Multiple), SubscribeCOVPropertyMultiple,
         |  AcknowledgeAlarm, GetEventInformation; event notifications back to it
     BACnetExampleBEM   UDP --port           Lift 1 "Mauve" in Elevator Group 1 "Maroon"
@@ -12,9 +12,9 @@ The setup, all on one host:
         |  test-only control channel, 127.0.0.1 UDP --port + 1 (BEM_SIMULATION_CONTROL_PORT)
     the test, playing the physical world: the car's passengers, its alarm button, its doorway
 
-The Peer plays a building operator's workstation watching the lifts. It learns everything
+The client plays a building operator's workstation watching the lifts. It learns everything
 over BACnet. The control channel never touches BACnet: it is how the test presses buttons
-inside the simulated car (README "What is Simulation").
+inside the simulated car (README "What is simulated").
 """
 import argparse
 import sys
@@ -77,13 +77,14 @@ def parser(description):
     return arguments
 
 
-def start_monitor(args, recipient_port=None, label="elevator monitor"):
-    """Start the example with its simulation control channel on --port + 1 and, if given, the
-    test event recipient (a Workstation's port) as Crimson's confirmed recipient."""
+def start_monitor(args, recipient_port=None, label="elevator monitor", options=()):
+    """Start the example with `options` added to its command line, its simulation control
+    channel on --port + 1 and, if given, the test event recipient (a Workstation's port) as
+    Crimson's confirmed recipient."""
     environment = {"BEM_SIMULATION_CONTROL_PORT": str(args.port + 1)}
     if recipient_port is not None:
         environment["BEM_TEST_EVENT_RECIPIENT_PORT"] = str(recipient_port)
-    return wiretest.start(args.exe, ["--port", args.port], label, environment)
+    return wiretest.start(args.exe, ["--port", args.port, *options], label, environment)
 
 
 def control(args):

@@ -26,8 +26,8 @@ change.
 constants / callbacks in `main.cpp` (e.g. `g_analogInput1Value`, `LIFT_HIGHEST_FLOOR`,
 or the colour-name strings inside `GetPropertyCharString`).
 
-**Connect a real elevator** - the lift car is **Simulation**
-(`simulation/ElevatorCar.cpp`, README "What is Simulation"). Replace `g_car` with
+**Connect a real elevator** - the lift car is a simulation
+(`simulation/ElevatorCar.cpp`, README "What is simulated", `main.cpp` section 5). Replace `g_car` with
 whatever reads your elevator controller, keep the mapping functions
 (`CarMovingDirection()`, `CarDoorStatus()`, `LiftFaultSignal()`) and keep
 calling `BACnetStack_UpdateValue` for every property that changes -
@@ -36,26 +36,31 @@ event algorithms never hear of the change. Delete `simulation/` (and its two
 test-only environment variables) when you do.
 
 **Change the device identity before you ship** - vendor ID, vendor name, model
-name, description, firmware revision, device name and the
+name, description, firmware revision, device name and the default
 `DeviceCommunicationControl` password are all in the
 `CHANGE ALL OF THIS BEFORE YOU SHIP` block at the top of `main.cpp`, with a
 per-field comment saying what to change it to. The device name there is only
 the default: each unit takes its own with `--deviceName` at start-up, as it
-takes its instance with `--deviceID`. That block is the authoritative
+takes its instance with `--deviceID` and its password with `--dcc-password`. That block is the authoritative
 checklist; it is in the source rather than here so it cannot be skipped by
-someone who only reads the code.
+someone who only reads the code. The full checklist for
+a new device is on bacnetstack.com:
+[New-device checklist](https://bacnetstack.com/documentation/getting-started/new-device-checklist/).
 
 ## Read-only means read-only
 
-If you copy this file as the seed for a *writable* elevator profile (as B-EC
-does), the single most important thing to preserve is what is **absent**:
+If you copy this file as the seed for a *writable* elevator profile (an
+Elevator Controller, B-EC, is one), the single most important thing to preserve is what is **absent**:
 
 - There is no `BACnetStack_RegisterCallbackSetProperty*` call anywhere in
   `main.cpp`.
-- `SERVICE_WRITE_PROPERTY` / `SERVICE_WRITE_PROPERTY_MULTIPLE` are never
-  passed to `BACnetStack_SetServiceEnabled`.
+- `SERVICE_WRITE_PROPERTY_MULTIPLE` is never passed to
+  `BACnetStack_SetServiceEnabled`. `SERVICE_WRITE_PROPERTY` is enabled only so
+  Notification Class 1's `Recipient_List` can be written; the stack holds that
+  list itself, so no Set callback is involved, and every other write is
+  refused (`write-access-denied`).
 - `BACnetStack_RegisterCallbackSetElevatorGroupLandingCallControl` - the
-  fifth F-ELEVATOR callback, the one that would accept a client's landing-call
+  fifth elevator callback, the one that would accept a client's landing-call
   *command* - is never registered, and Elevator Group 1 has no
   `Landing_Call_Control` property at all (135-2024 cl. 12.58.10: "If it is
   present, it shall be writable").
@@ -76,7 +81,7 @@ Adding an object is the easiest place to ship a silent non-conformance.
 > through does **not** reliably produce an error - the stack errors only for
 > the handful of properties it refuses to invent. On this device that
 > shortlist is `Present_Value`, `Number_Of_States`, `Relinquish_Default`,
-> `Local_Date`, `Local_Time`, a Network Port's `APDU_Length`, and - specific to
+> `Local_Date`, `Local_Time`, and - specific to
 > the elevator family - the Lift's `Car_Position`, `Car_Moving_Direction`,
 > `Car_Door_Status` and `Passenger_Alarm`, and the Escalator's
 > `Operation_Direction` and `Passenger_Alarm` (all `value-not-initialized` if
@@ -88,7 +93,7 @@ Adding an object is the easiest place to ship a silent non-conformance.
 > | `Present_Value` (input objects) | Error (`read-access-denied`) | yes |
 > | `Car_Position` / `Car_Moving_Direction` / `Car_Door_Status` / `Passenger_Alarm` (Lift) | Error (`value-not-initialized`) | yes |
 > | `Operation_Direction` / `Passenger_Alarm` (Escalator) | Error (`value-not-initialized`) | yes |
-> | `Object_Name` | reads back as the string **`"undefined"`** | **no** |
+> | `Object_Name` | reads back as **`"Object <type>,<instance>"`** | **no** |
 > | `Units` | reads back as **`no-units` (95)** | **no** |
 > | `Out_Of_Service` (Lift/Escalator too) | served on type alone in several places - works by accident | n/a |
 >
@@ -105,7 +110,7 @@ Adding an object is the easiest place to ship a silent non-conformance.
 > *supposed* to fabricate (the Device's `Max_APDU_Length_Accepted`,
 > `APDU_Timeout`, and so on).
 
-**The F-ELEVATOR array-length trap.** Every one of the Lift's per-door
+**The elevator array-length trap.** Every one of the Lift's per-door
 `BACnetARRAY` properties (`Car_Door_Status`, and the optional
 `Assigned_Landing_Calls` / `Registered_Car_Call` / `Landing_Door_Status`) is
 asked for its **length first**, via `GetPropertyUnsignedInteger` with
@@ -113,15 +118,14 @@ asked for its **length first**, via `GetPropertyUnsignedInteger` with
 elements through the matching per-property callback. This is undocumented in
 the stack's own doc comments for these properties; skipping it produces
 `BuildArrayProperty "failed to get the size of the array"` server-side and an
-`Abort(other)` on the wire - found by testing against a running instance, not
-by reading the header.
+`Abort(other)` on the wire.
 
 When you add an object: add its constant, call `BACnetStack_AddObject` (or
 `AddLiftOrEscalatorObject` / `AddElevatorGroupObject`), serve every required
 property across all the Get callbacks (including the array-length case
 above if it has one), then **read back every required property and diff it
 against a working object of the same type**. That diff is the only thing that
-catches a missed step, because the failure mode is silent.
+catches a missed step, because the failure is silent.
 
 ## What each object type needs you to serve
 
@@ -139,6 +143,13 @@ generate. It differs per type - this is the checklist:
 | Escalator | `Object_Name`, `Operation_Direction`, `Passenger_Alarm` | `Out_Of_Service` |
 | Positive Integer Value | `Present_Value`, `Object_Name` | - |
 | Notification Class | `Object_Name` | - (Priority / Ack_Required / Recipient_List are genuinely stored and served by `AddNotificationClassObject` / `AddRecipientToNotificationClass`) |
+
+The Network Port is the object people most often get wrong: the stack cannot know
+the host's IP address, so the port reports only the addressing your callbacks
+serve, and the stack builds the port's `MAC_Address` from `IP_Address` and
+`BACnet_IP_UDP_Port`. See
+[Network Port](https://bacnetstack.com/documentation/data-links/bacnet-ip/network-port/)
+on bacnetstack.com.
 
 ## Who serves what: Lift 1 "Mauve"
 
@@ -165,7 +176,7 @@ generated by the stack:
 | `Registered_Car_Call` *(optional, enabled)* | **you** | `GetSequenceLiftRegisteredCarCall` - the car's pending stops |
 | `Landing_Door_Status` *(optional, enabled)* | **you** | `GetSequenceLiftLandingDoorStatus` - floors 1-8; the car's floor follows the car door |
 
-Every value the car Simulation changes reaches the stack through
+Every value the car simulation changes reaches the stack through
 `BACnetStack_UpdateValue` in `ReportCarChanges()`: `Car_Position`,
 `Car_Moving_Direction` and `Car_Door_Status` (COV - they are
 `SetPropertySubscribable`), `Fault_Signals` (FAULT_LISTED) and, in
@@ -192,17 +203,18 @@ rather than against "it looked fine in the explorer":
 2. Read **every** property listed for **every** object with a BACnet client,
    and compare the value against the PICS. `tests/run_wire_tests.py` reads them
    all and fails on any that does not return a value (README "Wire Tests") -
-   keep it passing, then check the values yourself. `"undefined"`, `no-units`,
+   keep it passing, then check the values yourself. `"Object <type>,<instance>"`, `no-units`,
    `value-not-initialized` and `0` are the shapes a missed callback takes.
 3. Diff a new object of a type against the existing one of that type. Anything
    that differs and shouldn't is a callback that matched on instance.
 4. Confirm every service this profile does **not** implement is still
-   rejected - for B-EM, WriteProperty and WritePropertyMultiple to **any**
-   object, including the elevator family and Analog Input 1's `Present_Value`.
-5. Exercise F-COVM: a SubscribeCOVPropertyMultiple naming Analog Input 1's
+   rejected - for B-EM, WritePropertyMultiple to any object, and WriteProperty
+   to **any** property but Notification Class 1's `Recipient_List`, including
+   the elevator family and Analog Input 1's `Present_Value`.
+5. Exercise COV on two properties: a SubscribeCOVPropertyMultiple naming Analog Input 1's
    `Present_Value` AND `Status_Flags` in one request; nudge the value with the
    up/down keys and confirm **one** notification carries both.
-6. Exercise F-ELEVATOR: confirm `Group_Members` on Maroon lists Mauve, and
+6. Exercise the elevator objects: confirm `Group_Members` on Maroon lists Mauve, and
    watch Mauve's car move: `Car_Position` steps one floor at a time,
    `Car_Door_Status` is `SAFETY_LOCKED` whenever `Car_Moving_Direction` is not
    `STOPPED`, and `Registered_Car_Call` names the floor it is heading for.
@@ -240,7 +252,7 @@ defect, not a feature.
 
 | Symptom | Cause / fix |
 |---------|-------------|
-| On start-up the app prints a red *"UUID has not been set. A UUID must be set for the BACnetSC device to start."* line | **Expected - this is not your bug.** The stack starts a BACnet/SC datalink these IP-only examples never configure; it logs this once and does not spam. |
+| On start-up the app prints a red *"UUID has not been set. A UUID must be set for the BACnetSC device to start."* line | **Expected - this is not your bug.** The stack starts a BACnet/SC datalink these IP-only examples never configure; it logs this once and does not spam. More: [Troubleshooting](https://bacnetstack.com/documentation/getting-started/troubleshooting/) and [debug logging](https://bacnetstack.com/documentation/using-the-stack/debug-logging/) on bacnetstack.com. |
 | CMake error: *"CAS BACnet Stack adapter not found under: ..."* | Submodules not initialized. Run `git submodule update --init --recursive` (or pass `-D CAS_STACK_DIR=...`). |
 | `CASBACnetStackDLL.h: No such file or directory` | Same - submodules not checked out. |
 | Windows: *"No CMAKE_CXX_COMPILER could be found"* | Install Visual Studio with the "Desktop development with C++" workload, then re-run from a fresh terminal. |
@@ -249,6 +261,6 @@ defect, not a feature.
 | Client sends Who-Is but sees no I-Am | Firewall is blocking UDP 47808, or the client and device are on different subnets (Who-Is is a broadcast). Allow the port; test on the same subnet first. |
 | Replies show an unexpected device instance or vendor | Another BACnet device is already answering on this host/port. On Linux/macOS two processes can share the port and both reply; on Windows the example asks for `SO_EXCLUSIVEADDRUSE` (`common/SimpleUDP.cpp`) so this shows up as a bind failure instead. Stop the other device, or use `--port`. |
 | A read of an elevator-family property (`Car_Position`, `Passenger_Alarm`, ...) comes back `value-not-initialized` | Expected if you have not served it - this is the one part of the elevator family that fails loudly instead of substituting a default. See [Adding an object](#adding-an-object---read-this-first). |
-| `BuildArrayProperty "failed to get the size of the array"` / `Abort(other)` reading a Lift array property | You added a per-door array property without serving its length via `GetPropertyUnsignedInteger(useArrayIndex, propertyArrayIndex=0)`. See the F-ELEVATOR array-length trap above. |
+| `BuildArrayProperty "failed to get the size of the array"` / `Abort(other)` reading a Lift array property | You added a per-door array property without serving its length via `GetPropertyUnsignedInteger(useArrayIndex, propertyArrayIndex=0)`. See the elevator array-length trap above. |
 | `AddElevatorGroupObject` fails with *"Create the Positive Integer Value object before adding the Elevator Group object"* | Expected - despite what the stack's own doc comment implies, it does not create the Machine_Room_ID's Positive Integer Value object automatically. Add it first, as `main.cpp` does for Positive Integer Value 1 ("Turquoise"). |
 | SubscribeCOVPropertyMultiple client shows no obvious way to test | Some open-source client libraries don't implement the SubscribeCOVPropertyMultiple APDU. Use the [CAS BACnet Explorer](https://store.chipkin.com/products/tools/cas-bacnet-explorer), which does. |

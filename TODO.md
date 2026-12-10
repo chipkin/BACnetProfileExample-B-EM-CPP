@@ -1,6 +1,6 @@
 # TODO - known gaps
 
-At v1.3.1, CAS BACnet Stack `6.x` @ `1e7dffe2b` (6.0.23). Re-check every entry
+At v1.4.0, CAS BACnet Stack `6.x` @ `343774c8d` (6.3.0). Re-check every entry
 whenever the stack version changes.
 
 Everything B-EM requires works: a client follows the simulated car floor by

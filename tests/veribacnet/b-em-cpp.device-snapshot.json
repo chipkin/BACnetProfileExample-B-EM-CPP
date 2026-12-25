@@ -1,5 +1,5 @@
 {
-  "capturedAt": "2026-12-10T03:02:22.368Z",
+  "capturedAt": "2026-12-25T22:35:28.730Z",
   "derivedBibbs": [
     "AE-ACK-B",
     "AE-INFO-B",
@@ -23,7 +23,7 @@
   },
   "identity": {
     "applicationSoftwareVersion": "1.4.0",
-    "firmwareRevision": "6.3.0.0",
+    "firmwareRevision": "6.4.0.0",
     "modelName": "CAS BACnet Stack Example - B-EM",
     "objectName": "Chipkin Example B-EM",
     "protocolRevision": 30,
@@ -284,7 +284,7 @@
           "status": "ok",
           "value": {
             "tag": "characterString",
-            "value": "6.3.0.0"
+            "value": "6.4.0.0"
           }
         },
         "maxApduLengthAccepted": {
@@ -1421,17 +1421,17 @@
         "carDoorStatus": {
           "status": "ok",
           "value": {
-            "name": "closed",
+            "name": "safetyLocked",
             "tag": "enumerated",
-            "value": 0
+            "value": 8
           }
         },
         "carMovingDirection": {
           "status": "ok",
           "value": {
-            "name": "stopped",
+            "name": "up",
             "tag": "enumerated",
-            "value": 2
+            "value": 3
           }
         },
         "carPosition": {
@@ -1595,9 +1595,9 @@
                     "value": 1
                   },
                   {
-                    "name": "Unknown Enumeration Value (0)",
+                    "name": "Unknown Enumeration Value (8)",
                     "tag": "enumerated",
-                    "value": 0
+                    "value": 8
                   }
                 ]
               },
@@ -1760,7 +1760,12 @@
           "status": "ok",
           "value": {
             "tag": "constructed",
-            "value": []
+            "value": [
+              {
+                "tag": "unsignedInt",
+                "value": 6
+              }
+            ]
           }
         },
         "reliability": {
